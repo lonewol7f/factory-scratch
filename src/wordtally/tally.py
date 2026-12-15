@@ -11,9 +11,9 @@ def words(text: str) -> list[str]:
     return WORD.findall(text.lower())
 
 
-def tally(text: str) -> Counter[str]:
-    """How many times each word appears in `text`."""
-    return Counter(words(text))
+def tally(text: str, min_length: int = 1) -> Counter[str]:
+    """How many times each word of at least `min_length` characters appears in `text`."""
+    return Counter(word for word in words(text) if len(word) >= min_length)
 
 
 def most_common(counts: Counter[str], n: int) -> list[tuple[str, int]]:
