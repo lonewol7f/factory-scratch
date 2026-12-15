@@ -23,6 +23,19 @@ For a file holding `The cat sat. The cat ran!` it prints:
 2 the
 ```
 
+Add `--min-length N` to leave out words shorter than N characters. They are left out of everything the command reports: the total, the distinct count and the `--top` list. N must be at least 1.
+
+```bash
+uv run wordtally --min-length 4 --top 1 notes.txt
+```
+
+For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
+
+```text
+2 words, 2 distinct
+1 home
+```
+
 ## Develop
 
 ```bash

@@ -28,13 +28,20 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="Also list the N most common words, one per line as '<count> <word>'.",
     )
+    parser.add_argument(
+        "--min-length",
+        type=_positive_int,
+        metavar="N",
+        default=1,
+        help="Leave out words shorter than N characters.",
+    )
     args = parser.parse_args(argv)
     try:
         text = args.path.read_text(encoding="utf-8")
     except OSError as err:
         print(f"wordtally: can't read {args.path}: {err.strerror}", file=sys.stderr)
         return 1
-    counts = tally(text)
+    counts = tally(text, args.min_length)
     print(f"{sum(counts.values())} words, {len(counts)} distinct")
     if args.top is not None:
         for word, count in most_common(counts, args.top):

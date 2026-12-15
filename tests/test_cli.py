@@ -56,3 +56,48 @@ def test_top_below_one_is_a_usage_error(
 def test_a_missing_file_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([str(tmp_path / "absent.txt")]) == 1
     assert "can't read" in capsys.readouterr().err
+
+
+SHORT_WORDS_TEXT = "The cat sat on the sofa. The cat ran home!"
+
+
+def test_min_length_leaves_out_short_words_from_the_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text(SHORT_WORDS_TEXT, encoding="utf-8")
+    assert main(["--min-length", "4", str(text)]) == 0
+    assert capsys.readouterr().out == "2 words, 2 distinct\n"
+
+
+def test_min_length_applies_to_the_top_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text(SHORT_WORDS_TEXT, encoding="utf-8")
+    assert main(["--min-length", "4", "--top", "1", str(text)]) == 0
+    assert capsys.readouterr().out == "2 words, 2 distinct\n1 home\n"
+
+
+def test_min_length_longer_than_every_word_leaves_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text(SHORT_WORDS_TEXT, encoding="utf-8")
+    assert main(["--min-length", "20", "--top", "3", str(text)]) == 0
+    assert capsys.readouterr().out == "0 words, 0 distinct\n"
+
+
+@pytest.mark.parametrize("n", ["0", "-3"])
+def test_min_length_below_one_is_a_usage_error(
+    n: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text(SHORT_WORDS_TEXT, encoding="utf-8")
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--min-length", n, str(text)])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert "must be at least 1" in captured.err
+    assert captured.out == ""
