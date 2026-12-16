@@ -1,0 +1,8 @@
+# Status
+
+What each command of this package prints.
+
+| Module | Prints |
+| --- | --- |
+| `cli` | Words and distinct words, with `--top` and `--min-length` |
+| `sentences` | Sentences and the average words per sentence, as `<n> sentences, <a> words on average` |
