@@ -17,6 +17,6 @@ def tally(text: str, min_length: int = 1) -> Counter[str]:
 
 
 def most_common(counts: Counter[str], n: int) -> list[tuple[str, int]]:
-    """The `n` most common words, most common first, ties in alphabetical order."""
+    """The `n` most common keys (words or letters), most common first, ties alphabetical."""
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     return ranked[:n]
