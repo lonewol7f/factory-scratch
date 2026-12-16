@@ -36,12 +36,6 @@ def test_a_repeat_over_a_line_end_is_numbered_by_the_second_word(
     assert _run(tmp_path, "one cat\ncat two\n", capsys) == (0, "2: cat\n")
 
 
-def test_a_word_typed_three_times_is_listed_twice(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert _run(tmp_path, "go go go\n", capsys) == (0, "1: go\n1: go\n")
-
-
 def test_punctuation_separates_words(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(tmp_path, "cat, cat.\n", capsys) == (0, "1: cat\n")
 

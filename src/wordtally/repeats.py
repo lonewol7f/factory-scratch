@@ -22,7 +22,9 @@ def main(argv: list[str] | None = None) -> int:
         for word in words(line):
             if word == previous:
                 print(f"{number}: {word}")
-            previous = word
+                previous = None
+            else:
+                previous = word
     return 0
 
 
