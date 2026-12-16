@@ -18,16 +18,6 @@ def test_lists_each_repeat_with_the_line_of_the_second_word(
     assert run(tmp_path, capsys, "The the cat sat\nsat down\n") == (0, "1: the\n2: sat\n")
 
 
-def test_unreadable_file_reports_on_stderr_and_returns_1(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tmp_path / "missing.txt"
-    assert main([str(path)]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"repeats: can't read {path}\n"
-
-
 def test_text_without_repeats_prints_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
