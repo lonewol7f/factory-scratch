@@ -1,5 +1,9 @@
 # Status
 
+What each command of this package prints.
+
 | Module | Prints |
 | --- | --- |
-| `letters` | The five most common letters a to z, case ignored, one per line as `<letter> <count>`, most common first and ties in alphabetical order. |
+| `cli` | Words and distinct words, with `--top` and `--min-length` |
+| `sentences` | Sentences and the average words per sentence, as `<n> sentences, <a> words on average` |
+| `letters` | The five most common letters a to z, case ignored, one per line as `<letter> <count>`, most common first and ties in alphabetical order |
