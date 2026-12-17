@@ -101,3 +101,23 @@ def test_min_length_below_one_is_a_usage_error(
     assert "usage:" in captured.err
     assert "must be at least 1" in captured.err
     assert captured.out == ""
+
+
+def test_a_file_that_is_not_utf8_is_reported_and_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "latin.txt"
+    text.write_bytes(b"caf\xe9")
+    assert main([str(text)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"wordtally: {text} is not UTF-8 text\n"
+
+
+def test_a_file_starting_with_a_byte_order_mark_counts_the_same(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "marked.txt"
+    text.write_bytes(b"\xef\xbb\xbf" + b"The cat sat. The cat ran!")
+    assert main(["--top", "1", str(text)]) == 0
+    assert capsys.readouterr().out == "6 words, 4 distinct\n2 cat\n"

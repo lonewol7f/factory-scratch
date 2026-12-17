@@ -4,18 +4,9 @@ import argparse
 import sys
 from pathlib import Path
 
+from wordtally.options import positive_int
 from wordtally.tally import most_common, tally
-
-
-def _positive_int(value: str) -> int:
-    """An argparse type for an integer of at least 1."""
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid integer: {value!r}") from None
-    if number < 1:
-        raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
-    return number
+from wordtally.text import TextError, read_text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,22 +15,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("path", type=Path, help="A UTF-8 text file.")
     parser.add_argument(
         "--top",
-        type=_positive_int,
+        type=positive_int,
         metavar="N",
         help="Also list the N most common words, one per line as '<count> <word>'.",
     )
     parser.add_argument(
         "--min-length",
-        type=_positive_int,
+        type=positive_int,
         metavar="N",
         default=1,
         help="Leave out words shorter than N characters.",
     )
     args = parser.parse_args(argv)
     try:
-        text = args.path.read_text(encoding="utf-8")
-    except OSError as err:
-        print(f"wordtally: can't read {args.path}: {err.strerror}", file=sys.stderr)
+        text = read_text(args.path)
+    except TextError as err:
+        print(f"wordtally: {err}", file=sys.stderr)
         return 1
     counts = tally(text, args.min_length)
     print(f"{sum(counts.values())} words, {len(counts)} distinct")
