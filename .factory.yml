@@ -5,6 +5,18 @@ checks:                       # factory runs every one in the ticket's worktree;
   lint: uv run ruff check . && uv run ruff format --check .
   types: uv run mypy
   tests: uv run pytest -q
+  sast: uvx bandit@1.9.4 -q -r src
+  secrets:                    # a leaked secret stops the whole run; this check sees only what a ticket commits
+    run: >-
+      gitleaks git --no-banner --redact="${FACTORY_REDACT:-100}" --ignore-gitleaks-allow --log-level error --report-format json --report-path -
+      --gitleaks-ignore-path "${FACTORY_REPO:-.}" --log-opts="$FACTORY_COMMITS"
+    finds: secrets
+  deps:                       # fails for a vulnerable dependency the ticket brings in; the PR names the others
+    run: >-
+      f=$(mktemp); trap 'rm -f "$f"' EXIT;
+      uv export --frozen --quiet --no-emit-project --all-extras --all-groups --format requirements-txt --output-file "$f" > /dev/null &&
+      uvx pip-audit@2.10.1 -r "$f" --disable-pip --require-hashes --format json --progress-spinner off --desc off
+    finds: dependencies
 protected:                    # no agent may edit these
   - Makefile
   - .github/
@@ -12,15 +24,20 @@ protected:                    # no agent may edit these
   - .claude/                  # agents, skills, settings, hooks
   - eval/
   - docs/ml/
+checks_take_turns: false      # true when the checks of two tickets can't share this machine: one database, one port
+generated: []                 # generated files and data that don't count towards a ticket's size; lock files never do
+protection: github            # github: a ruleset guards the default branch | local: a pre-push hook in this clone
 limits:
-  tickets_per_spec: 8
-  parallel_tickets: 2         # raise to 3 after measuring conflicts
-  max_active_agents: 4
-  review_rounds: 2
+  tickets_per_spec: 20        # a ceiling for a rare large spec, not a number to aim for
+  parallel_tickets: 5         # independent tickets built side by side; 1 builds one at a time
+  max_active_agents: 10       # agents at work at once, each ticket's reviewers (two, three if ui) counted
+  review_rounds: 2            # fix turns per ticket for what reviewers found
+  fix_rounds: 2               # and for the gate, checks and test evidence together; as many again for the merge
+  verify_rounds: 2            # times that gaps in the finished spec become tickets; then the PR says what is missing
   security_rounds: 2
-  agent_max_turns: 40
   retries: 1
   command_timeout_minutes: 20
-  diff_lines_per_ticket: 400
-  wall_clock_hours: 6
+  diff_lines_per_ticket: 400  # the target for a ticket's code, tests not counted; over it, the PR names the ticket
+  diff_lines_hard_limit: 2000 # code and tests together; the gate refuses more
+  wall_clock_hours: 12        # hours of work, time stopped not counted; then no new ticket starts, and the PR says so
 lanes: [python]               # python | web | ml | swift
