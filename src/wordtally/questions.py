@@ -20,8 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         text = args.path.read_text(encoding="utf-8")
-    except OSError as err:
-        print(f"questions: can't read {args.path}: {err.strerror}", file=sys.stderr)
+    except (OSError, UnicodeDecodeError) as err:
+        reason = err.strerror if isinstance(err, OSError) else err
+        print(f"questions: can't read {args.path}: {reason}", file=sys.stderr)
         return 1
     print(f"{count_questions(text)} questions")
     return 0

@@ -40,6 +40,33 @@ def test_main_reports_a_file_it_cannot_read(
     assert captured.err == f"questions: can't read {missing}: No such file or directory\n"
 
 
+def test_main_reports_a_file_that_is_not_utf8(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.txt"
+    bad.write_bytes(b"Why\xff? Yes.")
+    assert main([str(bad)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"questions: can't read {bad}: ")
+    assert "0xff" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_module_exits_1_for_a_file_that_is_not_utf8(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.txt"
+    bad.write_bytes(b"Why\xff? Yes.")
+    result = subprocess.run(
+        [sys.executable, "-m", "wordtally.questions", str(bad)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+
+
 def test_runs_as_a_module(tmp_path: Path) -> None:
     text = tmp_path / "note.txt"
     text.write_text("Why? Because.", encoding="utf-8")
