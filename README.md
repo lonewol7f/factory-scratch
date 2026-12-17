@@ -36,6 +36,26 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+Add `--stopwords LIST` to leave out the words in the file `LIST`, which holds one word on each line. Its words are lowercased, and blank lines and lines starting with `#` are ignored. Like `--min-length`, it leaves the words out of everything the command reports. A list that can't be read gives the same message and exit code 1 as a text file that can't be read.
+
+```bash
+uv run wordtally --stopwords stop.txt notes.txt
+```
+
+For a list holding `the` and a file holding `The cat sat. The cat ran!` it prints `4 words, 3 distinct`.
+
+Add `--json` to print one JSON object instead of lines: `{"words": <n>, "distinct": <n>}`, with `"top": [[<word>, <count>], ...]` added when `--top` is given. `--min-length` and `--stopwords` apply as they do without `--json`.
+
+```bash
+uv run wordtally --json --top 1 notes.txt
+```
+
+For a file holding `The cat sat. The cat ran!` it prints:
+
+```text
+{"words": 6, "distinct": 4, "top": [["cat", 2]]}
+```
+
 ## Develop
 
 ```bash
