@@ -36,6 +36,20 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+Add `--sentences` to also print `<n> sentences`, and `--paragraphs` to also print `<n> paragraphs`. Each line comes after the words summary and any `--top` list, and with both flags the sentences line comes first. A sentence ends at `.`, `!` or `?` followed by whitespace or the end of the text, and words after the last such mark count as one more sentence. Abbreviations such as "Dr." are not handled, so each counts as a sentence end. Paragraphs are separated by one or more blank lines. Both counts cover the whole text, so `--min-length` does not change them.
+
+```bash
+uv run wordtally --sentences --paragraphs notes.txt
+```
+
+For a file holding `One. Two!` and `Three?` in two paragraphs it prints:
+
+```text
+3 words, 3 distinct
+3 sentences
+2 paragraphs
+```
+
 ## Develop
 
 ```bash

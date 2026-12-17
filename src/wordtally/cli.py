@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from wordtally.paragraphs import count_paragraphs
+from wordtally.sentences import count_sentences
 from wordtally.tally import most_common, tally
 
 
@@ -35,6 +37,16 @@ def main(argv: list[str] | None = None) -> int:
         default=1,
         help="Leave out words shorter than N characters.",
     )
+    parser.add_argument(
+        "--sentences",
+        action="store_true",
+        help="Also print '<n> sentences'.",
+    )
+    parser.add_argument(
+        "--paragraphs",
+        action="store_true",
+        help="Also print '<n> paragraphs'.",
+    )
     args = parser.parse_args(argv)
     try:
         text = args.path.read_text(encoding="utf-8")
@@ -46,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.top is not None:
         for word, count in most_common(counts, args.top):
             print(f"{count} {word}")
+    if args.sentences:
+        print(f"{count_sentences(text)} sentences")
+    if args.paragraphs:
+        print(f"{count_paragraphs(text)} paragraphs")
     return 0
 
 

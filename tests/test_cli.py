@@ -101,3 +101,33 @@ def test_min_length_below_one_is_a_usage_error(
     assert "usage:" in captured.err
     assert "must be at least 1" in captured.err
     assert captured.out == ""
+
+
+def test_sentences_and_paragraphs_lines_follow_the_summary_sentences_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text("One. Two!\n\nThree?", encoding="utf-8")
+    assert main(["--paragraphs", "--sentences", str(text)]) == 0
+    assert capsys.readouterr().out == "3 words, 3 distinct\n3 sentences\n2 paragraphs\n"
+
+
+def test_each_flag_alone_adds_only_its_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text("One. Two!\n\nThree?", encoding="utf-8")
+    assert main(["--sentences", str(text)]) == 0
+    assert capsys.readouterr().out == "3 words, 3 distinct\n3 sentences\n"
+    assert main(["--paragraphs", str(text)]) == 0
+    assert capsys.readouterr().out == "3 words, 3 distinct\n2 paragraphs\n"
+
+
+def test_sentences_and_paragraphs_come_after_top_and_ignore_min_length(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "note.txt"
+    text.write_text("The cat sat. The cat ran!\n\nHome.", encoding="utf-8")
+    args = ["--top", "1", "--min-length", "4", "--sentences", "--paragraphs", str(text)]
+    assert main(args) == 0
+    assert capsys.readouterr().out == "1 words, 1 distinct\n1 home\n3 sentences\n2 paragraphs\n"
