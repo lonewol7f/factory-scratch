@@ -1,0 +1,17 @@
+name: Label for the factory
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: The issue to label factory:go
+        required: true
+permissions:
+  issues: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label factory:go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
