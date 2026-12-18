@@ -1,10 +1,11 @@
 """The wordtally command."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
-from wordtally.tally import most_common, tally
+from wordtally.tally import ignored_words, most_common, tally
 
 
 def _positive_int(value: str) -> int:
@@ -16,6 +17,18 @@ def _positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
     return number
+
+
+def _read(path: Path) -> str | None:
+    """The UTF-8 text of `path`, or None after writing why it can't be read."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        reason = "not valid UTF-8"
+    except OSError as err:
+        reason = err.strerror or str(err)
+    print(f"wordtally: can't read {path}: {reason}", file=sys.stderr)
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,17 +48,39 @@ def main(argv: list[str] | None = None) -> int:
         default=1,
         help="Leave out words shorter than N characters.",
     )
+    parser.add_argument(
+        "--ignore",
+        type=Path,
+        metavar="FILE",
+        help="Leave out the words listed in FILE, one per line.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the tally as one JSON object instead of text.",
+    )
     args = parser.parse_args(argv)
-    try:
-        text = args.path.read_text(encoding="utf-8")
-    except OSError as err:
-        print(f"wordtally: can't read {args.path}: {err.strerror}", file=sys.stderr)
+    text = _read(args.path)
+    if text is None:
         return 1
-    counts = tally(text, args.min_length)
-    print(f"{sum(counts.values())} words, {len(counts)} distinct")
-    if args.top is not None:
-        for word, count in most_common(counts, args.top):
-            print(f"{count} {word}")
+    ignore: set[str] = set()
+    if args.ignore is not None:
+        ignore_text = _read(args.ignore)
+        if ignore_text is None:
+            return 1
+        ignore = ignored_words(ignore_text)
+    counts = tally(text, args.min_length, ignore)
+    total = sum(counts.values())
+    top = most_common(counts, args.top) if args.top is not None else None
+    if args.json:
+        result: dict[str, object] = {"words": total, "distinct": len(counts)}
+        if top is not None:
+            result["top"] = [{"word": word, "count": count} for word, count in top]
+        print(json.dumps(result))
+        return 0
+    print(f"{total} words, {len(counts)} distinct")
+    for word, count in top or []:
+        print(f"{count} {word}")
     return 0
 
 
