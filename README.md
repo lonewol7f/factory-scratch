@@ -36,6 +36,31 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+Add `--ignore FILE` to leave out the words listed in FILE, one word per line. Words match whatever their case, and blank lines and lines starting with `#` list nothing. Listed words are left out of the total, the distinct count and the `--top` list. If FILE can't be read, the command exits with code 1.
+
+```bash
+uv run wordtally --ignore common.txt --top 1 notes.txt
+```
+
+With `common.txt` holding `the` and a file holding `The cat sat. The cat ran!` it prints:
+
+```text
+4 words, 3 distinct
+2 cat
+```
+
+Add `--json` to print the tally as one JSON object on one line instead of the text: `{"words": <count>, "distinct": <count>}`. With `--top N` the object also has a `top` list of `{"word": ..., "count": ...}` objects, in the same order as the text output; without `--top` there is no `top` key. `--ignore` and `--min-length` change what `--json` counts.
+
+```bash
+uv run wordtally --json --top 2 notes.txt
+```
+
+For a file holding `The cat sat. The cat ran!` it prints:
+
+```text
+{"words": 6, "distinct": 4, "top": [{"word": "cat", "count": 2}, {"word": "the", "count": 2}]}
+```
+
 ## Develop
 
 ```bash

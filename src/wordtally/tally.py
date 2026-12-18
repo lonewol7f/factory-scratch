@@ -11,9 +11,21 @@ def words(text: str) -> list[str]:
     return WORD.findall(text.lower())
 
 
-def tally(text: str, min_length: int = 1) -> Counter[str]:
-    """How many times each word of at least `min_length` characters appears in `text`."""
-    return Counter(word for word in words(text) if len(word) >= min_length)
+def ignored_words(text: str) -> frozenset[str]:
+    """The words listed in `text`, one per line, lowercased.
+
+    Whitespace around a line is trimmed. Blank lines and lines starting with `#` list nothing.
+    """
+    lines = (line.strip().lower() for line in text.splitlines())
+    return frozenset(line for line in lines if line and not line.startswith("#"))
+
+
+def tally(text: str, min_length: int = 1, ignore: frozenset[str] = frozenset()) -> Counter[str]:
+    """How many times each word of at least `min_length` characters appears in `text`.
+
+    Words in `ignore` are left out.
+    """
+    return Counter(word for word in words(text) if len(word) >= min_length and word not in ignore)
 
 
 def most_common(counts: Counter[str], n: int) -> list[tuple[str, int]]:

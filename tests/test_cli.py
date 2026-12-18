@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,104 @@ def test_min_length_below_one_is_a_usage_error(
     assert "usage:" in captured.err
     assert "must be at least 1" in captured.err
     assert captured.out == ""
+
+
+def _write(tmp_path: Path, name: str, content: str) -> str:
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    return str(path)
+
+
+def test_ignore_leaves_listed_words_out_of_the_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    ignore = _write(tmp_path, "ignore.txt", "the\n")
+    assert main(["--ignore", ignore, text]) == 0
+    assert capsys.readouterr().out == "4 words, 3 distinct\n"
+
+
+def test_ignore_matches_whatever_the_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    ignore = _write(tmp_path, "ignore.txt", "  THE  \n")
+    assert main(["--ignore", ignore, text]) == 0
+    assert capsys.readouterr().out == "4 words, 3 distinct\n"
+
+
+def test_ignore_skips_comment_and_blank_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    ignore = _write(tmp_path, "ignore.txt", "# cat\n\nthe\n")
+    assert main(["--ignore", ignore, "--top", "1", text]) == 0
+    assert capsys.readouterr().out == "4 words, 3 distinct\n2 cat\n"
+
+
+def test_ignore_applies_to_the_top_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    ignore = _write(tmp_path, "ignore.txt", "the\n")
+    assert main(["--ignore", ignore, "--top", "4", text]) == 0
+    assert capsys.readouterr().out == "4 words, 3 distinct\n2 cat\n1 ran\n1 sat\n"
+
+
+def test_an_unreadable_ignore_file_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat.")
+    ignore = tmp_path / "missing.txt"
+    assert main(["--ignore", str(ignore), text]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"wordtally: can't read {ignore}: ")
+
+
+def test_json_prints_the_tally_as_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    assert main(["--json", text]) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    assert json.loads(out) == {"words": 6, "distinct": 4}
+
+
+def test_json_top_lists_words_in_order_after_the_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    assert main(["--json", "--top", "4", text]) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    data = json.loads(out)
+    assert list(data) == ["words", "distinct", "top"]
+    assert data["top"] == [
+        {"word": "cat", "count": 2},
+        {"word": "the", "count": 2},
+        {"word": "ran", "count": 1},
+        {"word": "sat", "count": 1},
+    ]
+
+
+def test_json_counts_what_ignore_leaves_in(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", "The cat sat. The cat ran!")
+    ignore = _write(tmp_path, "ignore.txt", "the\n")
+    assert main(["--json", "--ignore", ignore, "--top", "1", text]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "words": 4,
+        "distinct": 3,
+        "top": [{"word": "cat", "count": 2}],
+    }
+
+
+def test_json_with_min_length_longer_than_every_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _write(tmp_path, "note.txt", SHORT_WORDS_TEXT)
+    assert main(["--json", "--min-length", "20", text]) == 0
+    assert json.loads(capsys.readouterr().out) == {"words": 0, "distinct": 0}
+    assert main(["--json", "--min-length", "20", "--top", "3", text]) == 0
+    assert json.loads(capsys.readouterr().out) == {"words": 0, "distinct": 0, "top": []}
