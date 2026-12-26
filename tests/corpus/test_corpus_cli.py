@@ -1357,6 +1357,162 @@ def test_report_out_that_cannot_be_written_is_an_error(
     assert captured.err == f"wordtally-corpus: can't write {out}: No such file or directory\n"
 
 
+def takes_as_one(tmp_path: Path, stored: str, typed: str) -> bool:
+    """Whether the file system finds a folder made as `stored` under `typed` too."""
+    probe = tmp_path / "probe"
+    (probe / stored).mkdir(parents=True)
+    return (probe / typed).is_dir()
+
+
+def headed(capsys: pytest.CaptureFixture[str], folder: str, name: str) -> list[str]:
+    """What `report` prints for `folder`, in Markdown and in HTML, once seen to be headed `name`."""
+    markdown = run(capsys, "report", folder)
+    assert markdown.startswith(f"# Corpus report: {name}\n")
+    page = run(capsys, "report", folder, "--format", "html")
+    assert f"<title>Corpus report: {name}</title>" in page
+    assert f"<h1>Corpus report: {name}</h1>" in page
+    return [markdown, page]
+
+
+def test_report_heads_a_folder_typed_in_another_case_with_the_stored_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if not takes_as_one(tmp_path, "Notes", "notes"):
+        pytest.skip("the file system keeps case apart")
+    write(tmp_path / "Notes", NOTES)
+    run(capsys, "index", str(tmp_path / "Notes"))
+    stored = headed(capsys, str(tmp_path / "Notes"), "Notes")
+    assert headed(capsys, str(tmp_path / "notes"), "Notes") == stored
+
+
+@pytest.mark.parametrize("typed", ["link", "link/"])
+def test_report_heads_a_link_to_a_folder_with_the_name_of_the_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], typed: str
+) -> None:
+    write(tmp_path / "n", NOTES)
+    (tmp_path / "link").symlink_to("n")
+    run(capsys, "index", str(tmp_path / "n"))
+    direct = headed(capsys, str(tmp_path / "n"), "n")
+    assert headed(capsys, f"{tmp_path}/{typed}", "n") == direct
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+def test_report_is_written_when_the_folder_above_cannot_be_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = write(tmp_path / "above" / "notes", NOTES)
+    run(capsys, "index", str(folder))
+    (tmp_path / "above").chmod(0o111)
+    try:
+        assert run(capsys, "report", str(folder)) == REPORT
+    finally:
+        (tmp_path / "above").chmod(0o755)
+
+
+@pytest.mark.parametrize("form", ["markdown", "html"])
+def test_report_out_writes_the_same_through_a_link(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], form: str
+) -> None:
+    write(tmp_path / "n", NOTES)
+    (tmp_path / "link").symlink_to("n")
+    run(capsys, "index", str(tmp_path / "n"))
+    for folder in ("link", "n"):
+        out = str(tmp_path / f"{folder}.out")
+        run(capsys, "report", str(tmp_path / folder), "--format", form, "--out", out)
+    assert (tmp_path / "link.out").read_bytes() == (tmp_path / "n.out").read_bytes()
+
+
+def test_report_names_the_folder_at_the_end_of_several_links(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "n", NOTES)
+    # `a` comes before `n` in order, so a search beside `n` could meet it first.
+    (tmp_path / "a").symlink_to("n")
+    (tmp_path / "b").symlink_to("a")
+    run(capsys, "index", str(tmp_path / "n"))
+    for folder in ("a", "b", "n"):
+        headed(capsys, str(tmp_path / folder), "n")
+
+
+def test_report_heads_a_link_written_in_another_case_with_the_stored_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if not takes_as_one(tmp_path, "Notes", "notes"):
+        pytest.skip("the file system keeps case apart")
+    write(tmp_path / "Notes", NOTES)
+    (tmp_path / "A").symlink_to("notes")
+    run(capsys, "index", str(tmp_path / "Notes"))
+    headed(capsys, str(tmp_path / "A"), "Notes")
+
+
+def test_report_heads_a_folder_typed_in_another_form_with_the_stored_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if not takes_as_one(tmp_path, DECOMPOSED, COMPOSED):
+        pytest.skip("the file system keeps the two forms apart")
+    write(tmp_path / DECOMPOSED, NOTES)
+    run(capsys, "index", str(tmp_path / DECOMPOSED))
+    stored = headed(capsys, str(tmp_path / DECOMPOSED), DECOMPOSED)
+    assert headed(capsys, str(tmp_path / COMPOSED), DECOMPOSED) == stored
+
+
+def test_report_of_a_link_and_dots_names_the_folder_whose_index_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "far" / "n", {**NOTES, "sub/c.txt": "eel"})
+    (tmp_path / "link").symlink_to("far/n/sub")
+    run(capsys, "index", str(tmp_path / "far" / "n"))
+    headed(capsys, f"{tmp_path}/link/..", "n")
+
+
+def test_report_gives_folders_that_differ_in_case_each_its_own_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if takes_as_one(tmp_path, "Notes", "notes"):
+        pytest.skip("the file system ignores case")
+    for name in ("Notes", "notes"):
+        write(tmp_path / name, NOTES)
+        run(capsys, "index", str(tmp_path / name))
+    for name in ("Notes", "notes"):
+        headed(capsys, str(tmp_path / name), name)
+
+
+def test_report_of_a_link_to_a_folder_without_an_index_shows_it_as_typed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "n", NOTES)
+    (tmp_path / "link").symlink_to("n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["report", "link"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        "wordtally-corpus: no index in link; run: wordtally-corpus index link\n"
+    )
+
+
+def test_report_passes_over_a_neighbour_that_cannot_be_looked_at(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not takes_as_one(tmp_path, "Notes", "notes"):
+        pytest.skip("the file system keeps case apart")
+    write(tmp_path, {"A": ""})
+    write(tmp_path / "Notes", NOTES)
+    run(capsys, "index", str(tmp_path / "Notes"))
+    listdir, lstat = os.listdir, Path.lstat
+
+    def refused(path: Path) -> os.stat_result:
+        # As for a file deleted since it was listed, or a mount that no longer answers.
+        if path.name == "A":
+            raise OSError("no answer")
+        return lstat(path)
+
+    # In order of name, so that the neighbour is met before the folder.
+    monkeypatch.setattr(os, "listdir", lambda folder: sorted(listdir(folder)))
+    monkeypatch.setattr(Path, "lstat", refused)
+    headed(capsys, str(tmp_path / "notes"), "Notes")
+
+
 @pytest.mark.parametrize("form", ["markdown", "html"])
 def test_report_of_the_same_index_is_the_same_every_time(tmp_path: Path, form: str) -> None:
     write(tmp_path / "notes", {"a.txt": "cat dog bird", "b.txt": "bird dog cat", "c.txt": "eel"})

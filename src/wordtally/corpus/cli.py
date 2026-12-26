@@ -6,6 +6,7 @@ import os
 import sys
 import unicodedata
 from collections import Counter
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
@@ -125,6 +126,29 @@ def _word(value: str) -> str:
     if words(value) != [value.lower()]:
         raise argparse.ArgumentTypeError(f"not one word: {value!r}")
     return value.lower()
+
+
+def _folder_name(folder: Path) -> str:
+    """The name `folder` is stored under, however it was typed."""
+    # Links followed as the file system does, so `..` after one leads where the index is read.
+    # It also makes the path absolute, which `.` needs to have a name.
+    path = Path(os.path.realpath(folder))
+    try:
+        beside = os.listdir(path.parent)
+        if path.name in beside:
+            return path.name
+        # Typed another way than stored: the entry that is this very folder has the stored name.
+        # Not followed, so a link beside the folder never lends it its name.
+        own = path.stat()
+        for name in beside:
+            # One that can't be looked at, as a file just deleted, doesn't end the search.
+            with suppress(OSError):
+                if os.path.samestat((path.parent / name).lstat(), own):
+                    return name
+    except OSError:
+        # The folder above can't be listed: the report is written all the same.
+        pass
+    return path.name
 
 
 def _fail(message: str) -> int:
@@ -285,8 +309,7 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
         return 0
     if args.command == "report":
         write = report.html if args.format == "html" else report.markdown
-        # Made absolute first: `.` has no name of its own.
-        written = write(report.build(Path(os.path.abspath(folder)).name, tallies))
+        written = write(report.build(_folder_name(folder), tallies))
         if args.out is None:
             sys.stdout.write(written)
             return 0

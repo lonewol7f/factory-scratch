@@ -200,7 +200,7 @@ uv run wordtally-corpus report notes
 | a.txt | b.txt | 0.333 |
 ````
 
-`Texts` has every text in order of name, with its five keywords. `Most common words` has the ten most common words of the corpus and how many texts have each; among words with the same count, the one in more texts comes first, then alphabetical order. `Most alike` has the five pairs of texts with the highest overlap, ties in order of name; with fewer than two texts it says `Fewer than two texts.` instead. The same index always gives the same report, byte for byte.
+`Texts` has every text in order of name, with its five keywords. `Most common words` has the ten most common words of the corpus and how many texts have each; among words with the same count, the one in more texts comes first, then alphabetical order. `Most alike` has the five pairs of texts with the highest overlap, ties in order of name; with fewer than two texts it says `Fewer than two texts.` instead. The same index always gives the same report, byte for byte. The heading `Corpus report: <name>` has the folder's own name, however the folder is typed: in the case and the form of accents it is stored in, and through a link the name of the folder the link leads to. When the folder above can't be listed, the stored name can't be looked up, and the heading has the name the folder was given by, once links are followed.
 
 `--out FILE` writes the report to FILE as UTF-8 and prints nothing:
 
