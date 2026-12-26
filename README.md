@@ -36,6 +36,29 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+## Compare two texts
+
+`wordtally-compare OLD NEW` compares the words of two texts, such as two drafts:
+
+```bash
+uv run wordtally-compare old.txt new.txt
+```
+
+For an `old.txt` holding `The cat sat on the sofa. The cat ran.` and a `new.txt` holding `The dog sat on the sofa. A dog ran.` it prints:
+
+```text
+old: 9 words, 6 distinct
+new: 9 words, 7 distinct
+shared: 5 distinct
+only in old: 1 distinct
+only in new: 2 distinct
+overlap: 0.625
+```
+
+The overlap is the number of distinct words the two share, divided by the number of distinct words in either, to three decimal places. It is `0.000` for two texts without a word.
+
+A text that can't be read, or that isn't valid UTF-8, is named on standard error, and the exit code is 1.
+
 ## Develop
 
 ```bash
