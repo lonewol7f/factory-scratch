@@ -3,6 +3,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -631,6 +632,90 @@ def test_an_index_of_another_version_is_only_rebuilt_in_full(
         "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
     )
     assert run(capsys, "list", str(tmp_path)) == listed
+
+
+def overwrite(path: Path) -> None:
+    path.write_bytes(b"this is no database\n" * 500)
+
+
+def cut_short(path: Path) -> None:
+    assert path.stat().st_size > 5000
+    os.truncate(path, 5000)
+
+
+@pytest.mark.parametrize("damage", [overwrite, cut_short])
+def test_full_rebuilds_a_damaged_index(
+    damage: Callable[[Path], None], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    listed = run(capsys, "list", str(tmp_path))
+    damage(tmp_path / ".wordtally" / "index.db")
+    assert main(["index", "--full", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+    assert captured.err == ""
+    assert run(capsys, "list", str(tmp_path)) == listed
+    assert run(capsys, "index", str(tmp_path)) == (
+        "indexed 2 texts: 0 new, 0 changed, 0 removed, 2 unchanged\n"
+    )
+
+
+def test_full_on_a_damaged_index_uses_only_the_options_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "one two three four five", "b.txt": "six seven"})
+    ignored = ignore_file(tmp_path, "three\n")
+    run(capsys, "index", "--min-length", "5", "--ignore", ignored, str(tmp_path))
+    overwrite(tmp_path / ".wordtally" / "index.db")
+    run(capsys, "index", "--full", "--min-length", "4", str(tmp_path))
+    # three, four, five and seven are left; one, two and six are shorter than 4.
+    assert run(capsys, "list", str(tmp_path)).endswith("2 texts, 4 words, 4 distinct\n")
+
+
+def test_full_rebuilds_an_empty_index_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / ".wordtally" / "index.db").write_bytes(b"")
+    assert run(capsys, "index", "--full", str(tmp_path)) == (
+        "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+    )
+
+
+def kill_an_index_run_at(name: str, folder: Path) -> None:
+    """Run `index` on `folder` in a process that dies when it comes to read the text `name`."""
+    script = f"""
+import os
+from pathlib import Path
+from wordtally.corpus.cli import main
+
+read_bytes = Path.read_bytes
+Path.read_bytes = lambda path: os._exit(9) if path.name == {name!r} else read_bytes(path)
+main(["index", "."])
+"""
+    assert subprocess.run([sys.executable, "-c", script], cwd=folder, check=False).returncode == 9
+
+
+def test_full_takes_nothing_from_the_journal_of_a_cut_off_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    # More than SQLite holds in memory, so the run has written into the file when it dies.
+    write(tmp_path, {"a.txt": "word\n" * 1_000_000, "b.txt": "changed"})
+    kill_an_index_run_at("b.txt", tmp_path)
+    assert (tmp_path / ".wordtally" / "index.db-journal").is_file()
+    (tmp_path / "a.txt").unlink()
+    (tmp_path / "b.txt").unlink()
+    write(tmp_path, {"c.txt": "fish"})
+    assert run(capsys, "index", "--full", str(tmp_path)) == (
+        "indexed 1 texts: 1 new, 0 changed, 0 removed, 0 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name   words  distinct\nc.txt      1         1\n1 texts, 1 words, 1 distinct\n"
+    )
 
 
 @pytest.mark.parametrize("full", [[], ["--full"]])

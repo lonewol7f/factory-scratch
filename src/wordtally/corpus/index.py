@@ -1,10 +1,11 @@
 """The index of a folder: one SQLite file in `.wordtally/` inside it."""
 
 import json
+import os
 import sqlite3
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -47,19 +48,45 @@ def update(
     """Bring the index of `folder` up to date.
 
     A setting that is None stays as the index has it. With `full`, the index is thrown away
-    first, so none is kept from it.
+    first, so none is kept from it, and what state its file is in doesn't matter.
     """
     home = folder / ".wordtally"
     home.mkdir(exist_ok=True)
     (home / ".gitignore").write_text("*\n", encoding="utf-8")
+    path = home / "index.db"
+    if not full:
+        return _write(path, folder, min_length, ignore)
+    # Built beside the old index, which answers until the new one is whole.
+    built = home / "index.db.new"
+    built.unlink(missing_ok=True)
+    try:
+        done = _write(built, folder, min_length, ignore)
+        _replace(path, built)
+    finally:
+        built.unlink(missing_ok=True)
+    return done
+
+
+def _replace(path: Path, built: Path) -> None:
+    """Put the index at `built` where the one at `path` is, with nothing of that one left."""
+    # SQLite would play the journal of a cut-off run back into the new file. Reading the old
+    # index rolls it back first, so that one is whole if this run dies before the move. A file
+    # that is damaged can't be read, and has nothing to keep.
+    with suppress(sqlite3.DatabaseError, OtherVersionError), _connected(path, "rw"):
+        pass
+    path.with_name(f"{path.name}-journal").unlink(missing_ok=True)
+    os.replace(built, path)
+
+
+def _write(
+    path: Path, folder: Path, min_length: int | None, ignore: frozenset[str] | None
+) -> Update:
+    """Bring the index in the file at `path` up to date with the texts of `folder`."""
     counts: Counter[texts.Kind] = Counter()
     skipped: dict[str, str] = {}
-    with _connected(folder, "rwc", any_version=full) as (db, _):
+    with _connected(path, "rwc") as (db, _):
         # One transaction: closing without the commit leaves the index as it was.
         db.execute("BEGIN IMMEDIATE")
-        if full:
-            db.execute("DROP TABLE IF EXISTS texts")
-            db.execute("DROP TABLE IF EXISTS settings")
         db.execute(
             "CREATE TABLE IF NOT EXISTS texts (name TEXT PRIMARY KEY, size INTEGER,"
             " mtime_ns INTEGER, sha256 TEXT, lines TEXT, tally TEXT)"
@@ -126,19 +153,16 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference, settings: Setti
 
 
 @contextmanager
-def _connected(
-    folder: Path, mode: Literal["rw", "rwc"], any_version: bool = False
-) -> Iterator[tuple[sqlite3.Connection, int]]:
-    """The one place the index is opened: its connection, and the version that wrote it.
+def _connected(path: Path, mode: Literal["rw", "rwc"]) -> Iterator[tuple[sqlite3.Connection, int]]:
+    """The one place an index is opened: its connection, and the version that wrote it.
 
-    Raises OtherVersionError for an index of another version, unless `any_version`.
+    Raises OtherVersionError for an index of another version.
     """
-    path = folder / ".wordtally" / "index.db"
     uri = f"{path.resolve().as_uri()}?mode={mode}"
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
         # The version is set in the transaction that writes the index, so 0 means never written.
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if not any_version and version not in (0, FORMAT_VERSION):
+        if version not in (0, FORMAT_VERSION):
             raise OtherVersionError
         yield db, version
 
@@ -150,7 +174,7 @@ def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
         yield None
         return
     # `rw` never creates the file, and can still roll back what a cut-off run left.
-    with _connected(folder, "rw") as (db, version):
+    with _connected(folder / ".wordtally" / "index.db", "rw") as (db, version):
         yield db if version else None
 
 

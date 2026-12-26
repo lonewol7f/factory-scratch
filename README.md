@@ -62,7 +62,7 @@ The index remembers both, the ignore list as its words, so the file can go. A la
 uv run wordtally-corpus index --full notes
 ```
 
-It is also the way on from an index written by another version of the command.
+It is also the way on from an index written by another version of the command, and from a damaged one, so there is never a need to delete `.wordtally` by hand.
 
 `status` says whether `index` has anything to do, and changes nothing:
 
