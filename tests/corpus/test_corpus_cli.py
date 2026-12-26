@@ -1,7 +1,9 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -178,8 +180,12 @@ def test_list_answers_from_the_index_without_reading_the_texts(
     assert run(capsys, "list", str(tmp_path)) == before
 
 
+@pytest.mark.parametrize("full", [[], ["--full"]])
 def test_an_index_run_that_is_cut_off_leaves_the_index_as_it_was(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    full: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     write(tmp_path, NOTES)
     run(capsys, "index", str(tmp_path))
@@ -196,7 +202,7 @@ def test_an_index_run_that_is_cut_off_leaves_the_index_as_it_was(
 
     monkeypatch.setattr(Path, "read_bytes", cut_off_at_the_second_text)
     with pytest.raises(KeyboardInterrupt):
-        main(["index", str(tmp_path)])
+        main(["index", *full, str(tmp_path)])
     assert run(capsys, "list", str(tmp_path)) == before
 
 
@@ -431,3 +437,149 @@ def test_every_indexed_text_is_named_when_the_folder_itself_cannot_be_listed(
         "wordtally-corpus: skipped part/a.txt: Permission denied\n"
     )
     assert captured.out == "indexed 0 texts: 0 new, 0 changed, 2 removed, 0 unchanged\n"
+
+
+WORDS = {"a.txt": "a an ant bear bear crane", "b.txt": "Bear deer ox"}
+
+
+def ignore_file(folder: Path, content: str) -> str:
+    """An `--ignore` file beside the texts, which is no text itself."""
+    path = folder / "ignored.list"
+    path.write_text(content, encoding="utf-8")
+    return str(path)
+
+
+def test_min_length_and_ignore_leave_words_out_of_each_text_and_the_total(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    ignored = ignore_file(tmp_path, "BEAR\n")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name   words  distinct\n"
+        "a.txt      1         1\n"
+        "b.txt      1         1\n"
+        "2 texts, 2 words, 2 distinct\n"
+    )
+
+
+def test_a_later_index_keeps_the_settings_after_the_ignore_file_is_gone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    ignored = ignore_file(tmp_path, "bear")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    Path(ignored).unlink()
+    write(tmp_path, {"c.txt": "ox bear heron"})
+    assert run(capsys, "index", str(tmp_path)) == (
+        "indexed 3 texts: 1 new, 0 changed, 0 removed, 2 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)).endswith(
+        "c.txt      1         1\n3 texts, 3 words, 3 distinct\n"
+    )
+
+
+def test_a_changed_setting_reads_every_text_again_and_counts_it_changed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    ignored = ignore_file(tmp_path, "bear")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    assert run(capsys, "index", "--min-length", "2", str(tmp_path)) == (
+        "indexed 2 texts: 0 new, 2 changed, 0 removed, 0 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name   words  distinct\n"
+        "a.txt      3         3\n"
+        "b.txt      2         2\n"
+        "2 texts, 5 words, 5 distinct\n"
+    )
+
+
+def test_a_setting_that_comes_to_the_same_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    ignored = ignore_file(tmp_path, "bear\ncat-flap\n")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    unchanged = "indexed 2 texts: 0 new, 0 changed, 0 removed, 2 unchanged\n"
+    assert run(capsys, "index", "--min-length", "4", str(tmp_path)) == unchanged
+    ignore_file(tmp_path, "FLAP\nCat\nBear\n")
+    assert run(capsys, "index", "--ignore", ignored, str(tmp_path)) == unchanged
+
+
+def test_a_byte_order_mark_is_no_part_of_the_first_ignored_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "bear crane"})
+    ignored = ignore_file(tmp_path, "\ufeffbear\n")
+    run(capsys, "index", "--ignore", ignored, str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)).endswith("1 texts, 1 words, 1 distinct\n")
+
+
+def test_full_builds_the_index_anew_with_only_the_options_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    run(capsys, "index", "--min-length", "4", str(tmp_path))
+    assert run(capsys, "index", "--full", str(tmp_path)) == (
+        "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)).endswith("2 texts, 9 words, 7 distinct\n")
+
+
+def test_an_index_of_another_version_is_only_rebuilt_in_full(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    listed = run(capsys, "list", str(tmp_path))
+    with closing(sqlite3.connect(tmp_path / ".wordtally" / "index.db")) as db:
+        db.execute("PRAGMA user_version = 99")
+    for command in ("list", "status", "index"):
+        assert main([command, str(tmp_path)]) == 1
+        captured = capsys.readouterr()
+        assert captured.err == (
+            f"wordtally-corpus: the index in {tmp_path} is of another version; "
+            f"run: wordtally-corpus index --full {tmp_path}\n"
+        )
+        assert captured.out == ""
+    assert run(capsys, "index", "--full", str(tmp_path)) == (
+        "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)) == listed
+
+
+@pytest.mark.parametrize("full", [[], ["--full"]])
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [(None, "No such file or directory"), (b"caf\xe9", "not UTF-8 text")],
+)
+def test_an_ignore_file_that_cannot_be_used_leaves_the_index_as_it_was(
+    full: list[str],
+    content: bytes | None,
+    reason: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", "--min-length", "4", str(tmp_path))
+    before = run(capsys, "list", str(tmp_path))
+    ignored = tmp_path / "ignored.list"
+    if content is not None:
+        ignored.write_bytes(content)
+    assert main(["index", *full, "--ignore", str(ignored), str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"wordtally-corpus: can't read {ignored}: {reason}\n"
+    assert captured.out == ""
+    assert run(capsys, "list", str(tmp_path)) == before
+
+
+def test_a_min_length_under_1_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    with pytest.raises(SystemExit) as stopped:
+        main(["index", "--min-length", "0", str(tmp_path)])
+    assert stopped.value.code == 2
+    assert capsys.readouterr().out == ""

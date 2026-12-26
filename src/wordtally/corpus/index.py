@@ -7,11 +7,24 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from wordtally.corpus import texts
-from wordtally.tally import tally
+from wordtally.tally import tally, words
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+
+
+class OtherVersionError(Exception):
+    """The index was written by another version of the command."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Which words the counts of an index leave out."""
+
+    min_length: int = 1
+    ignore: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -22,22 +35,45 @@ class Update:
     skipped: dict[str, str]
 
 
-def update(folder: Path) -> Update:
-    """Bring the index of `folder` up to date."""
+def update(
+    folder: Path,
+    min_length: int | None = None,
+    ignore: frozenset[str] | None = None,
+    full: bool = False,
+) -> Update:
+    """Bring the index of `folder` up to date.
+
+    A setting that is None stays as the index has it. With `full`, the index is thrown away
+    first, so none is kept from it.
+    """
     home = folder / ".wordtally"
     home.mkdir(exist_ok=True)
     (home / ".gitignore").write_text("*\n", encoding="utf-8")
     counts: Counter[texts.Kind] = Counter()
     skipped: dict[str, str] = {}
-    with closing(sqlite3.connect(home / "index.db", isolation_level=None)) as db:
+    with _connected(folder, "rwc", any_version=full) as (db, _):
         # One transaction: closing without the commit leaves the index as it was.
         db.execute("BEGIN IMMEDIATE")
+        if full:
+            db.execute("DROP TABLE IF EXISTS texts")
+            db.execute("DROP TABLE IF EXISTS settings")
         db.execute(
             "CREATE TABLE IF NOT EXISTS texts (name TEXT PRIMARY KEY, size INTEGER,"
             " mtime_ns INTEGER, sha256 TEXT, lines TEXT, tally TEXT)"
         )
-        for difference in texts.compare(folder, _known(db)):
-            _apply(db, difference)
+        db.execute("CREATE TABLE IF NOT EXISTS settings (min_length INTEGER, ignore TEXT)")
+        had = _settings(db)
+        settings = Settings(
+            had.min_length if min_length is None else min_length,
+            had.ignore if ignore is None else ignore,
+        )
+        db.execute("DELETE FROM settings")
+        db.execute(
+            "INSERT INTO settings VALUES (?, ?)",
+            (settings.min_length, json.dumps(sorted(settings.ignore))),
+        )
+        for difference in texts.compare(folder, _known(db), reread_all=settings != had):
+            _apply(db, difference, settings)
             if not isinstance(difference, texts.Skipped):
                 counts[difference.kind] += 1
             if isinstance(difference, texts.Removed | texts.Skipped) and difference.skipped:
@@ -47,12 +83,17 @@ def update(folder: Path) -> Update:
     return Update(counts, skipped)
 
 
+def _settings(db: sqlite3.Connection) -> Settings:
+    row = db.execute("SELECT min_length, ignore FROM settings").fetchone()
+    return Settings() if row is None else Settings(row[0], frozenset(json.loads(row[1])))
+
+
 def _known(db: sqlite3.Connection) -> dict[str, texts.Fingerprint]:
     rows = db.execute("SELECT name, size, mtime_ns, sha256 FROM texts")
     return {name: texts.Fingerprint(size, mtime, sha256) for name, size, mtime, sha256 in rows}
 
 
-def _apply(db: sqlite3.Connection, difference: texts.Difference) -> None:
+def _apply(db: sqlite3.Connection, difference: texts.Difference, settings: Settings) -> None:
     """Write into the index what `difference` says about one text."""
     match difference:
         case texts.Removed(name=name):
@@ -65,6 +106,9 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference) -> None:
             )
         case texts.Updated(name=name, fingerprint=found, text=text):
             lines = text.replace("\r\n", "\n").replace("\r", "\n").removesuffix("\n").split("\n")
+            counts = tally(text, settings.min_length)
+            for word in settings.ignore:
+                del counts[word]
             db.execute(
                 "INSERT OR REPLACE INTO texts VALUES (?, ?, ?, ?, ?, ?)",
                 (
@@ -73,23 +117,44 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference) -> None:
                     found.mtime_ns,
                     found.sha256,
                     json.dumps(lines if text else []),
-                    json.dumps(tally(text)),
+                    json.dumps(counts),
                 ),
             )
 
 
 @contextmanager
+def _connected(
+    folder: Path, mode: Literal["rw", "rwc"], any_version: bool = False
+) -> Iterator[tuple[sqlite3.Connection, int]]:
+    """The one place the index is opened: its connection, and the version that wrote it.
+
+    Raises OtherVersionError for an index of another version, unless `any_version`.
+    """
+    path = folder / ".wordtally" / "index.db"
+    uri = f"{path.resolve().as_uri()}?mode={mode}"
+    with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+        # The version is set in the transaction that writes the index, so 0 means never written.
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if not any_version and version not in (0, FORMAT_VERSION):
+            raise OtherVersionError
+        yield db, version
+
+
+@contextmanager
 def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
     """The index of `folder`, open to be read, or None without an index."""
-    path = folder / ".wordtally" / "index.db"
-    if not path.is_file():
+    if not (folder / ".wordtally" / "index.db").is_file():
         yield None
         return
-    # `mode=rw` never creates the file, and can still roll back what a cut-off run left.
-    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True)) as db:
-        # The version is set in the transaction that writes the index, so 0 means never written.
-        written = db.execute("PRAGMA user_version").fetchone()[0] != 0
-        yield db if written else None
+    # `rw` never creates the file, and can still roll back what a cut-off run left.
+    with _connected(folder, "rw") as (db, version):
+        yield db if version else None
+
+
+def ignored_words(path: str) -> frozenset[str]:
+    """The words listed in the file at `path`, split as the words of a text are."""
+    with open(path, encoding="utf-8") as file:
+        return frozenset(words(file.read()))
 
 
 def read(folder: Path) -> dict[str, Counter[str]] | None:

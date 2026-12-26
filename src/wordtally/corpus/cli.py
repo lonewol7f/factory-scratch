@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
 
+from wordtally.cli import _positive_int
 from wordtally.corpus import index, questions, texts
 
 
@@ -62,6 +63,20 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     index_parser = commands.add_parser("index", help="Bring the index of a folder up to date.")
     index_parser.add_argument("folder")
+    index_parser.add_argument(
+        "--min-length",
+        type=_positive_int,
+        metavar="N",
+        help="Leave out words shorter than N characters.",
+    )
+    index_parser.add_argument(
+        "--ignore", metavar="FILE", help="Leave out the words listed in FILE, one per line."
+    )
+    index_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Throw the index away first and build it with only the options given.",
+    )
     list_parser = commands.add_parser("list", help="List the texts in the index.")
     list_parser.add_argument("folder")
     list_parser.add_argument(
@@ -77,9 +92,23 @@ def main(argv: list[str] | None = None) -> int:
     # Asked of the argument as given: `Path("")` would be the current folder.
     if not os.path.isdir(args.folder):
         return _fail(f"{args.folder} is not a folder")
-    folder = Path(args.folder)
+    try:
+        return _answer(args, Path(args.folder))
+    except index.OtherVersionError:
+        rebuild = f"wordtally-corpus index --full {args.folder}"
+        return _fail(f"the index in {args.folder} is of another version; run: {rebuild}")
+
+
+def _answer(args: argparse.Namespace, folder: Path) -> int:
+    """Do what `args` asks of `folder`, and give the exit code for it."""
     if args.command == "index":
-        update = index.update(folder)
+        try:
+            ignore = None if args.ignore is None else index.ignored_words(args.ignore)
+        except OSError as error:
+            return _fail(f"can't read {args.ignore}: {error.strerror}")
+        except UnicodeDecodeError:
+            return _fail(f"can't read {args.ignore}: not UTF-8 text")
+        update = index.update(folder, args.min_length, ignore, args.full)
         for name, reason in sorted(update.skipped.items()):
             _fail(f"skipped {name}: {reason}")
         counts = update.counts

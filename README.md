@@ -48,6 +48,22 @@ uv run wordtally-corpus index notes
 
 prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. A second `index` reads only the texts that are new or whose size or time of last change differs from the one in the index; a text whose content is still the same counts as unchanged, and a text that is gone is removed. A text that can't be read or isn't valid UTF-8 is left out and named on standard error, and the exit code is then 1.
 
+`--min-length N` leaves out words shorter than N characters, N at least 1, and `--ignore FILE` leaves out the words listed in FILE, one per line, whatever their case. A listed word is split as the words of a text are, so `cat-flap` leaves out `cat` and `flap`. Both apply to everything the index answers:
+
+```bash
+uv run wordtally-corpus index --min-length 4 --ignore stopwords.list notes
+```
+
+The index remembers both, the ignore list as its words, so the file can go. A later `index` without an option keeps the one it has. When a given option differs from it, every text is read again and counts as changed.
+
+`--full` throws the index away first and builds it with exactly the options given, so every text counts as new and an option not given leaves nothing out:
+
+```bash
+uv run wordtally-corpus index --full notes
+```
+
+It is also the way on from an index written by another version of the command.
+
 `status` says whether `index` has anything to do, and changes nothing:
 
 ```bash

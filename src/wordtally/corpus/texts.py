@@ -89,8 +89,13 @@ def _is_file(path: Path) -> bool:
         return False
 
 
-def compare(folder: Path, known: Mapping[str, Fingerprint]) -> Iterator[Difference]:
-    """How each text under `folder`, and each one in `known`, stands against the index."""
+def compare(
+    folder: Path, known: Mapping[str, Fingerprint], reread_all: bool = False
+) -> Iterator[Difference]:
+    """How each text under `folder`, and each one in `known`, stands against the index.
+
+    With `reread_all`, every text is read, and one in `known` counts as changed.
+    """
     seen = set()
     unlisted: list[OSError] = []
     for name, path in sorted(find(folder, unlisted.append)):
@@ -100,7 +105,8 @@ def compare(folder: Path, known: Mapping[str, Fingerprint]) -> Iterator[Differen
         skip = Removed if before else Skipped
         try:
             info = path.stat()
-            if before and (before.size, before.mtime_ns) == (info.st_size, info.st_mtime_ns):
+            now = (info.st_size, info.st_mtime_ns)
+            if before and not reread_all and (before.size, before.mtime_ns) == now:
                 yield Unchanged(name)
                 continue
             content = path.read_bytes()
@@ -108,7 +114,7 @@ def compare(folder: Path, known: Mapping[str, Fingerprint]) -> Iterator[Differen
             yield skip(name, skipped=error.strerror or str(error))
             continue
         found = Fingerprint(info.st_size, info.st_mtime_ns, hashlib.sha256(content).hexdigest())
-        if before and before.sha256 == found.sha256:
+        if before and not reread_all and before.sha256 == found.sha256:
             yield Unchanged(name, reread=found)
         else:
             try:
