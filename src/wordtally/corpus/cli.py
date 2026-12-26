@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+import unicodedata
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -13,16 +14,43 @@ from wordtally.cli import _positive_int
 from wordtally.corpus import index, questions, report, texts
 from wordtally.tally import words
 
+# Format characters that show nothing. Not all of that category: some of it is visible.
+_INVISIBLE = frozenset(
+    "\u200b\u200c\u200d\u200e\u200f"  # zero width space and joiners, direction marks
+    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"  # direction embeddings
+    "\u2060\u2061\u2062\u2063\u2064\ufeff"  # word joiner, invisible operators, BOM
+    "\u061c\u180e"  # Arabic letter mark, Mongolian vowel separator
+    "\u206a\u206b\u206c\u206d\u206e\u206f"  # deprecated format characters
+)
+
+
+def _width(cell: str) -> int:
+    """The number of screen columns `cell` takes: two for a wide character, none for an
+    invisible one, or for a mark or a Korean letter written onto the one before it.
+    """
+    return sum(
+        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        # Composed first: some letters stored whole are two columns' worth of parts.
+        for char in unicodedata.normalize("NFC", cell)
+        # Asked first: the kana voicing marks are wide marks, and take no column.
+        if unicodedata.category(char) not in ("Mn", "Me")
+        and char not in _INVISIBLE
+        # The vowels and final consonants of a Korean syllable stored as its letters.
+        and not ("\u1160" <= char <= "\u11ff" or "\ud7b0" <= char <= "\ud7ff")
+    )
+
 
 def _table(listing: questions.Listing) -> str:
     """`listing` as a table and a line for the corpus."""
     rows = [("name", "words", "distinct")]
     rows += [(text.name, str(text.words), str(text.distinct)) for text in listing.texts]
     name_width, words_width, distinct_width = (
-        max(len(cell) for cell in column) for column in zip(*rows, strict=True)
+        max(_width(cell) for cell in column) for column in zip(*rows, strict=True)
     )
+    # The counts are digits and headers, one column each, so only the name is padded by hand.
     lines = [
-        f"{name:<{name_width}}  {words:>{words_width}}  {distinct:>{distinct_width}}"
+        f"{name}{' ' * (name_width - _width(name))}  "
+        f"{words:>{words_width}}  {distinct:>{distinct_width}}"
         for name, words, distinct in rows
     ]
     lines.append(report.total_line(listing.total))

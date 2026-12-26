@@ -127,6 +127,97 @@ def test_list_keeps_columns_aligned_under_a_long_name(
     )
 
 
+def test_list_aligns_the_columns_after_a_name_with_wide_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "cat cat dog", "\u65e5\u8a18.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name      words  distinct\n"
+        "a.txt         3         2\n"
+        "\u65e5\u8a18.txt      1         1\n"
+        "2 texts, 4 words, 2 distinct\n"
+    )
+
+
+def test_list_gives_a_separate_accent_no_column(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "cat cat dog", "cafe\u0301.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name      words  distinct\n"
+        "a.txt         3         2\n"
+        "cafe\u0301.txt      1         1\n"
+        "2 texts, 4 words, 2 distinct\n"
+    )
+
+
+def test_list_pads_a_name_stored_in_parts_as_the_name_stored_whole(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A Korean syllable as its three letters, and a kana with a separate voicing mark.
+    write(tmp_path, {"\u1112\u1161\u11ab.txt": "cat", "\u304b\u3099.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name    words  distinct\n"
+        "\u1112\u1161\u11ab.txt      1         1\n"
+        "\u304b\u3099.txt      1         1\n"
+        "2 texts, 2 words, 1 distinct\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["\u0b95\u0bca\u0b9f\u0bbf.txt", "\u0b95\u0bc6\u0bbe\u0b9f\u0bbf.txt"],
+    ids=["whole", "in parts"],
+)
+def test_list_pads_a_vowel_sign_stored_in_two_parts_as_one(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {name: "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        f"name      words  distinct\n{name}      1         1\n1 texts, 1 words, 1 distinct\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "invisible", ["\u200c", "\u061c"], ids=["zero width non-joiner", "arabic letter mark"]
+)
+def test_list_gives_an_invisible_character_no_column(
+    invisible: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A Persian name, which takes 11 columns with the invisible character in it.
+    name = f"\u0645\u06cc{invisible}\u062e\u0648\u0627\u0647\u0645.txt"
+    write(tmp_path, {name: "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", str(tmp_path)) == (
+        f"name         words  distinct\n{name}      1         1\n1 texts, 1 words, 1 distinct\n"
+    )
+
+
+@pytest.mark.parametrize("sort", ["name", "words"])
+def test_list_aligns_every_row_and_prints_each_name_as_the_index_has_it(
+    sort: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "cat cat dog", "cafe\u0301.txt": "cat", "\u65e5\u8a18.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "list", "--sort", sort, str(tmp_path)) == (
+        "name      words  distinct\n"
+        "a.txt         3         2\n"
+        "cafe\u0301.txt      1         1\n"
+        "\u65e5\u8a18.txt      1         1\n"
+        "3 texts, 5 words, 2 distinct\n"
+    )
+    listed = json.loads(run(capsys, "list", "--json", str(tmp_path)))
+    assert [text["name"] for text in listed["texts"]] == [
+        "a.txt",
+        "cafe\u0301.txt",
+        "\u65e5\u8a18.txt",
+    ]
+
+
 SORTED_BY = {
     "a.txt": "one one",
     "b.txt": "one two three",
