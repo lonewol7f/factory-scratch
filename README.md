@@ -57,6 +57,43 @@ overlap: 0.625
 
 The overlap is the number of distinct words the two share, divided by the number of distinct words in either, to three decimal places. It is `0.000` for two texts without a word.
 
+Add `--show N` to list, after those lines, at most N of the words only the old text has, of those only the new one has, and of the shared words whose count changed most:
+
+```bash
+uv run wordtally-compare --show 2 old.txt new.txt
+```
+
+For the same two texts it adds:
+
+```text
+only in old:
+  2 cat
+only in new:
+  2 dog
+  1 a
+changed most:
+  the 3 -> 2
+```
+
+The first two lists have the most common words first, and `changed most` the largest change first, whether up or down. Words that tie are listed alphabetically, and a list with nothing in it says `(none)`. N must be at least 1.
+
+Add `--rate` to compare texts of different lengths. The lists then show and order words by how often they come up per 1,000 words of their text, not by how many times. The six lines at the top stay as they are.
+
+```bash
+uv run wordtally-compare --rate --show 1 old.txt new.txt
+```
+
+adds:
+
+```text
+only in old:
+  222.2 cat
+only in new:
+  222.2 dog
+changed most:
+  the 333.3 -> 222.2
+```
+
 A text that can't be read, or that isn't valid UTF-8, is named on standard error, and the exit code is 1.
 
 ## Develop

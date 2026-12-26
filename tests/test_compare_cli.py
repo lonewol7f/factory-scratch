@@ -6,6 +6,14 @@ from wordtally.compare.cli import main
 
 OLD_TEXT = "The cat sat on the sofa. The cat ran."
 NEW_TEXT = "The dog sat on the sofa. A dog ran."
+SIX_LINES = (
+    "old: 9 words, 6 distinct\n"
+    "new: 9 words, 7 distinct\n"
+    "shared: 5 distinct\n"
+    "only in old: 1 distinct\n"
+    "only in new: 2 distinct\n"
+    "overlap: 0.625\n"
+)
 
 
 def write(path: Path, text: str) -> str:
@@ -19,14 +27,7 @@ def test_prints_the_six_figures_of_two_texts(
     old = write(tmp_path / "old.txt", OLD_TEXT)
     new = write(tmp_path / "new.txt", NEW_TEXT)
     assert main([old, new]) == 0
-    assert capsys.readouterr().out == (
-        "old: 9 words, 6 distinct\n"
-        "new: 9 words, 7 distinct\n"
-        "shared: 5 distinct\n"
-        "only in old: 1 distinct\n"
-        "only in new: 2 distinct\n"
-        "overlap: 0.625\n"
-    )
+    assert capsys.readouterr().out == SIX_LINES
 
 
 def test_two_texts_without_a_word_have_an_overlap_of_zero(
@@ -79,3 +80,106 @@ def test_a_text_that_is_not_utf_8_is_an_error(
     captured = capsys.readouterr()
     assert captured.err == f"wordtally-compare: {path} is not UTF-8 text\n"
     assert captured.out == ""
+
+
+def test_show_lists_the_words_that_differ_after_the_six_figures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    assert main(["--show", "2", old, new]) == 0
+    assert capsys.readouterr().out == SIX_LINES + (
+        "only in old:\n  2 cat\nonly in new:\n  2 dog\n  1 a\nchanged most:\n  the 3 -> 2\n"
+    )
+
+
+def test_a_list_with_nothing_in_it_says_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = write(tmp_path / "old.txt", OLD_TEXT)
+    assert main(["--show", "3", text, text]) == 0
+    assert capsys.readouterr().out.endswith(
+        "only in old:\n  (none)\nonly in new:\n  (none)\nchanged most:\n  (none)\n"
+    )
+
+
+def test_show_1_lists_at_most_one_word_under_each_heading(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    assert main(["--show", "1", old, new]) == 0
+    assert capsys.readouterr().out == SIX_LINES + (
+        "only in old:\n  2 cat\nonly in new:\n  2 dog\nchanged most:\n  the 3 -> 2\n"
+    )
+
+
+@pytest.mark.parametrize("n", ["0", "-3", "two"])
+def test_show_needs_a_whole_number_of_at_least_one(
+    n: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--show", n, old, new])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert captured.out == ""
+
+
+def test_rate_shows_occurrences_per_1000_words_in_the_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    assert main(["--rate", "--show", "1", old, new]) == 0
+    assert capsys.readouterr().out == SIX_LINES + (
+        "only in old:\n"
+        "  222.2 cat\n"
+        "only in new:\n"
+        "  222.2 dog\n"
+        "changed most:\n"
+        "  the 333.3 -> 222.2\n"
+    )
+
+
+def test_a_word_with_the_same_count_in_a_longer_text_changed_by_rate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", "cat dog")
+    new = write(tmp_path / "new.txt", "cat dog dog dog")
+    assert main(["--rate", "--show", "5", old, new]) == 0
+    assert capsys.readouterr().out.endswith(
+        "changed most:\n  cat 500.0 -> 250.0\n  dog 500.0 -> 750.0\n"
+    )
+
+
+def test_rate_compares_with_a_text_without_a_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", "")
+    new = write(tmp_path / "new.txt", "cat dog")
+    assert main(["--rate", "--show", "5", old, new]) == 0
+    assert capsys.readouterr().out.endswith(
+        "only in old:\n  (none)\nonly in new:\n  500.0 cat\n  500.0 dog\nchanged most:\n  (none)\n"
+    )
+
+
+def test_rate_without_show_prints_the_six_figures_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    assert main(["--rate", old, new]) == 0
+    assert capsys.readouterr().out == SIX_LINES
+
+
+def test_a_rate_is_rounded_from_its_exact_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 7 words in 20,000 are exactly 0.35 per 1,000, which a float holds as slightly less.
+    old = write(tmp_path / "old.txt", "cat " * 7 + "dog " * 19_993)
+    new = write(tmp_path / "new.txt", "")
+    assert main(["--rate", "--show", "2", old, new]) == 0
+    assert "only in old:\n  999.6 dog\n  0.4 cat\n" in capsys.readouterr().out
