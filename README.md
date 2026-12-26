@@ -40,7 +40,7 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 
 `wordtally-corpus` keeps an index of a folder of texts and answers from it. A text is a file whose name ends in `.txt` or `.md`, anywhere under the folder, except inside a folder whose name starts with `.`; links that lead out of the folder are not followed. The examples use a folder `notes` with two texts: `a.txt` holding `cat cat dog` and `b.txt` holding `dog bird`.
 
-`index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date:
+`index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date. A link in the place of that folder, or of the `.gitignore` in it, is refused and not followed, wherever it leads; `notes` itself may be a link.
 
 ```bash
 uv run wordtally-corpus index notes

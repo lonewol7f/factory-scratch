@@ -20,6 +20,18 @@ class OtherVersionError(Exception):
     """The index was written by another version of the command."""
 
 
+class LinkError(Exception):
+    """A path of the index is a link. Its argument is that path, from the folder of texts."""
+
+
+def _unlinked(folder: Path, name: str) -> Path:
+    """The path `name` of the index of `folder`. Raises LinkError when it is a link."""
+    path = folder / name
+    if path.is_symlink():
+        raise LinkError(name)
+    return path
+
+
 @dataclass(frozen=True)
 class Settings:
     """Which words the counts of an index leave out."""
@@ -50,9 +62,10 @@ def update(
     A setting that is None stays as the index has it. With `full`, the index is thrown away
     first, so none is kept from it, and what state its file is in doesn't matter.
     """
-    home = folder / ".wordtally"
+    home = _unlinked(folder, ".wordtally")
+    ignore_file = _unlinked(folder, ".wordtally/.gitignore")
     home.mkdir(exist_ok=True)
-    (home / ".gitignore").write_text("*\n", encoding="utf-8")
+    _ignore_all(ignore_file)
     path = home / "index.db"
     if not full:
         return _write(path, folder, min_length, ignore)
@@ -65,6 +78,18 @@ def update(
     finally:
         built.unlink(missing_ok=True)
     return done
+
+
+def _ignore_all(path: Path) -> None:
+    """Have the file at `path` ignore everything, without writing into one already there."""
+    everything = b"*\n"
+    with suppress(FileNotFoundError):
+        if path.read_bytes() == everything:
+            return
+        path.unlink()
+    # `x` makes a new file only, so a link put there since is not followed.
+    with path.open("xb") as file:
+        file.write(everything)
 
 
 def _replace(path: Path, built: Path) -> None:
@@ -170,11 +195,12 @@ def _connected(path: Path, mode: Literal["rw", "rwc"]) -> Iterator[tuple[sqlite3
 @contextmanager
 def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
     """The index of `folder`, open to be read, or None without an index."""
-    if not (folder / ".wordtally" / "index.db").is_file():
+    path = _unlinked(folder, ".wordtally") / "index.db"
+    if not path.is_file():
         yield None
         return
     # `rw` never creates the file, and can still roll back what a cut-off run left.
-    with _connected(folder / ".wordtally" / "index.db", "rw") as (db, version):
+    with _connected(path, "rw") as (db, version):
         yield db if version else None
 
 

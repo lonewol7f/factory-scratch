@@ -237,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(f"{args.folder} is not a folder")
     try:
         return _answer(args, Path(args.folder))
+    except index.LinkError as error:
+        link = os.path.join(args.folder, str(error))
+        return _fail(f"{link} is a link and is not followed")
     except index.OtherVersionError:
         rebuild = f"wordtally-corpus index --full {args.folder}"
         return _fail(f"the index in {args.folder} is of another version; run: {rebuild}")

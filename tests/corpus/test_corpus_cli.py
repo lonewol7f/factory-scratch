@@ -114,6 +114,138 @@ def test_the_index_folder_ignores_itself(
     assert ignore_file.read_text(encoding="utf-8") == "*\n"
 
 
+@pytest.mark.parametrize("linked", [".gitignore", ".wordtally"])
+def test_index_does_not_write_through_a_link_in_the_index_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: str
+) -> None:
+    folder = write(tmp_path / "notes", {"a.txt": "cat"})
+    victim = tmp_path / "victim.cfg"
+    victim.write_text("keep me", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if linked == ".wordtally":
+        link = folder / ".wordtally"
+        link.symlink_to(elsewhere, target_is_directory=True)
+    else:
+        link = folder / ".wordtally" / ".gitignore"
+        link.parent.mkdir()
+        link.symlink_to(victim)
+    assert main(["index", str(folder)]) == 1
+    assert str(link) in capsys.readouterr().err
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+@pytest.mark.parametrize("target", ["kept", "missing"])
+def test_a_linked_ignore_file_is_refused_and_named_as_the_folder_was_typed(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    target: str,
+) -> None:
+    write(tmp_path / "notes", NOTES)
+    write(tmp_path, {"kept": "keep me"})
+    link = tmp_path / "notes" / ".wordtally" / ".gitignore"
+    link.parent.mkdir()
+    link.symlink_to(tmp_path / target)
+    monkeypatch.chdir(tmp_path)
+    assert main(["index", "./notes", *options]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        "wordtally-corpus: ./notes/.wordtally/.gitignore is a link and is not followed\n"
+    )
+    assert (tmp_path / "kept").read_bytes() == b"keep me"
+    assert not (tmp_path / "missing").exists()
+    assert link.is_symlink()
+    assert list(link.parent.iterdir()) == [link]
+
+
+def held(folder: Path) -> dict[str, bytes]:
+    """The bytes of each file in `folder`, by name."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["index"],
+        ["index", "--full"],
+        ["status"],
+        ["list"],
+        ["search", "cat"],
+        ["keywords"],
+        ["alike", "a.txt"],
+        ["report"],
+        ["report", "--out", "report.md"],
+    ],
+)
+def test_a_linked_index_folder_is_refused_by_every_command(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+) -> None:
+    write(tmp_path / "notes", NOTES)
+    run(capsys, "index", str(write(tmp_path / "other", NOTES)))
+    other = tmp_path / "other" / ".wordtally"
+    (tmp_path / "notes" / ".wordtally").symlink_to(other, target_is_directory=True)
+    before = held(other)
+    monkeypatch.chdir(tmp_path)
+    name, *options = command
+    assert main([name, "notes", *options]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "wordtally-corpus: notes/.wordtally is a link and is not followed\n"
+    assert held(other) == before
+    assert not (tmp_path / "report.md").exists()
+
+
+@pytest.mark.parametrize("command", ["index", "list"])
+@pytest.mark.parametrize("target", ["notes/inside", "nothing"])
+def test_a_linked_index_folder_is_refused_wherever_it_leads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, target: str
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    (folder / "inside").mkdir()
+    link = folder / ".wordtally"
+    link.symlink_to(tmp_path / target, target_is_directory=True)
+    assert main([command, str(folder)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"wordtally-corpus: {link} is a link and is not followed\n"
+    assert list((folder / "inside").iterdir()) == []
+    assert not (tmp_path / "nothing").exists()
+    link.unlink()
+    assert run(capsys, "index", str(folder)) == (
+        "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+    )
+
+
+def test_index_replaces_an_ignore_file_without_writing_into_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"kept": "keep me"})
+    ignore_file = tmp_path / "notes" / ".wordtally" / ".gitignore"
+    ignore_file.parent.mkdir(parents=True)
+    ignore_file.hardlink_to(tmp_path / "kept")
+    run(capsys, "index", str(tmp_path / "notes"))
+    assert ignore_file.read_text(encoding="utf-8") == "*\n"
+    assert (tmp_path / "kept").read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.parametrize("command", ["index", "list"])
+def test_a_folder_of_texts_that_is_a_link_is_followed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path / "notes", NOTES)
+    (tmp_path / "link").symlink_to("notes")
+    run(capsys, "index", str(tmp_path / "link"))
+    run(capsys, command, str(tmp_path / "link"))
+
+
 def test_list_keeps_columns_aligned_under_a_long_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
