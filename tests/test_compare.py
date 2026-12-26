@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sysconfig
 from pathlib import Path
@@ -258,6 +259,208 @@ def test_an_ignore_file_that_cant_be_used_is_an_error(
         path.write_bytes(content)
     assert main(["--ignore", str(path), str(old), str(new)]) == 1
     assert capsys.readouterr() == ("", f"wordtally-compare: {message.format(path=path)}\n")
+
+
+def run_here(
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *options: str,
+    status: int = 0,
+) -> str:
+    """What the command prints for old.txt and new.txt, run in the folder that holds them."""
+    write_texts(folder, OLD_TEXT, NEW_TEXT)
+    monkeypatch.chdir(folder)
+    assert main([*options, "old.txt", "new.txt"]) == status
+    return capsys.readouterr().out
+
+
+JSON_LINE = (
+    '{"old": {"path": "old.txt", "words": 9, "distinct": 6}, '
+    '"new": {"path": "new.txt", "words": 9, "distinct": 7}, '
+    '"shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625}\n'
+)
+
+
+def test_json_prints_the_figures_as_one_object_on_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_here(tmp_path, capsys, monkeypatch, "--format", "json") == JSON_LINE
+
+
+def test_json_with_show_carries_the_three_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = run_here(tmp_path, capsys, monkeypatch, "--format", "json", "--show", "2")
+    assert out == JSON_LINE.removesuffix("}\n") + (
+        ', "lists": {"only_in_old": [{"word": "cat", "count": 2}], '
+        '"only_in_new": [{"word": "dog", "count": 2}, {"word": "a", "count": 1}], '
+        '"changed_most": [{"word": "the", "old": 3, "new": 2}]}}\n'
+    )
+
+
+def test_json_has_an_empty_array_for_a_list_with_nothing_in_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = run(tmp_path, capsys, OLD_TEXT, OLD_TEXT, "--format", "json", "--show", "3")
+    assert json.loads(out)["lists"] == {"only_in_old": [], "only_in_new": [], "changed_most": []}
+
+
+def test_json_writes_characters_outside_ascii_as_they_are(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "café"
+    folder.mkdir()
+    out = run(folder, capsys, OLD_TEXT, NEW_TEXT, "--format", "json")
+    assert "café" in out
+
+
+def test_json_with_rate_holds_rates_to_one_decimal_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, "--format", "json", "--rate", "--show", "1")
+    answer = json.loads(out)
+    assert answer["lists"] == {
+        "only_in_old": [{"word": "cat", "count": 222.2}],
+        "only_in_new": [{"word": "dog", "count": 222.2}],
+        "changed_most": [{"word": "the", "old": 333.3, "new": 222.2}],
+    }
+    assert (answer["old"]["words"], answer["overlap"]) == (9, 0.625)
+
+
+CSV_LINES = (
+    "word,old,new,change\n"
+    "a,0,1,1\n"
+    "cat,2,0,-2\n"
+    "dog,0,2,2\n"
+    "on,1,1,0\n"
+    "ran,1,1,0\n"
+    "sat,1,1,0\n"
+    "sofa,1,1,0\n"
+    "the,3,2,-1\n"
+)
+
+
+@pytest.mark.parametrize("show", [[], ["--show", "1"]])
+def test_the_installed_command_prints_every_word_as_csv(show: list[str], tmp_path: Path) -> None:
+    write_texts(tmp_path, OLD_TEXT, NEW_TEXT)
+    command = Path(sysconfig.get_path("scripts")) / "wordtally-compare"
+    run = subprocess.run(
+        [command, "--format", "csv", *show, "old.txt", "new.txt"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    assert (run.returncode, run.stdout.decode(), run.stderr) == (0, CSV_LINES, b"")
+
+
+def test_csv_with_rate_holds_rates_and_their_difference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, "--format", "csv", "--rate").splitlines()
+    assert {"cat,222.2,0.0,-222.2", "on,111.1,111.1,0.0", "the,333.3,222.2,-111.1"} <= set(lines)
+
+
+def test_a_change_of_rate_too_small_to_show_has_no_minus_sign(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # cat is 1 of 2,000 words, then 1 of 2,001: its rate falls by 0.00025.
+    old, new = "cat" + " dog" * 1999, "cat" + " dog" * 2000
+    lines = run(tmp_path, capsys, old, new, "--format", "csv", "--rate").splitlines()
+    assert lines[1] == "cat,0.5,0.5,0.0"
+
+
+def test_csv_leaves_out_the_words_min_length_leaves_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, "--format", "csv", "--min-length", "4")
+    assert out == "word,old,new,change\nsofa,1,1,0\n"
+
+
+@pytest.mark.parametrize(
+    ("form", "expected"),
+    [
+        ("text", SIX_LINES),
+        ("json", JSON_LINE),
+        ("csv", CSV_LINES),
+    ],
+)
+def test_out_writes_to_the_file_and_prints_nothing(
+    form: str,
+    expected: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out = run_here(tmp_path, capsys, monkeypatch, "--format", form, "--out", "result.txt")
+    assert out == ""
+    assert (tmp_path / "result.txt").read_text(encoding="utf-8") == expected
+
+
+def test_an_out_file_that_cant_be_written_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old, new = write_texts(tmp_path, OLD_TEXT, NEW_TEXT)
+    path = tmp_path / "missing" / "result.txt"
+    assert main(["--out", str(path), str(old), str(new)]) == 1
+    reason = "No such file or directory"
+    assert capsys.readouterr() == ("", f"wordtally-compare: can't write {path}: {reason}\n")
+
+
+@pytest.mark.parametrize("unusable", ["old.txt", "new.txt", "ignore.txt"])
+@pytest.mark.parametrize("content", [None, "café".encode("latin-1")])
+def test_out_is_not_written_when_an_input_cant_be_used(
+    unusable: str, content: bytes | None, tmp_path: Path
+) -> None:
+    old, new = write_texts(tmp_path, OLD_TEXT, NEW_TEXT)
+    ignore = tmp_path / "ignore.txt"
+    ignore.write_text("dog\n", encoding="utf-8")
+    if content is None:
+        (tmp_path / unusable).unlink()
+    else:
+        (tmp_path / unusable).write_bytes(content)
+    kept, absent = tmp_path / "kept.txt", tmp_path / "absent.txt"
+    kept.write_text("as it was\n", encoding="utf-8")
+    for out in (kept, absent):
+        assert main(["--ignore", str(ignore), "--out", str(out), str(old), str(new)]) == 1
+    assert kept.read_text(encoding="utf-8") == "as it was\n"
+    assert not absent.exists()
+
+
+@pytest.mark.parametrize("form", ["text", "json", "csv"])
+@pytest.mark.parametrize(("under", "status"), [("0.7", 3), ("0.625", 0), ("0.6", 0)])
+def test_fail_under_exits_with_3_when_the_overlap_is_below_it(
+    form: str,
+    under: str,
+    status: int,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain = run_here(tmp_path, capsys, monkeypatch, "--format", form)
+    options = ("--format", form, "--fail-under", under)
+    assert run_here(tmp_path, capsys, monkeypatch, *options, status=status) == plain
+    run_here(tmp_path, capsys, monkeypatch, *options, "--out", "result.txt", status=status)
+    assert (tmp_path / "result.txt").read_text(encoding="utf-8") == plain
+
+
+def test_fail_under_compares_the_overlap_as_it_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 2 of 3 words are shared: the overlap is reported as 0.667.
+    out = run(tmp_path, capsys, "ant bee", "ant bee cow", "--fail-under", "0.667")
+    assert out.endswith("overlap: 0.667\n")
+
+
+@pytest.mark.parametrize("under", ["1.5", "-0.1", "nan", "half"])
+def test_fail_under_outside_0_to_1_is_a_usage_error(
+    under: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old, new = write_texts(tmp_path, OLD_TEXT, NEW_TEXT)
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--fail-under", under, str(old), str(new)])
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().out == ""
 
 
 def test_rate_orders_the_words_one_text_has_alone() -> None:

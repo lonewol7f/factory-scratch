@@ -39,7 +39,8 @@ class Comparison:
     `old_words` and `new_words` count every occurrence; the rest count distinct words.
     `overlap` is the distinct words the texts share over the distinct words in either.
     `lists` is there when a number of words to show was asked for, and `rates`, every word's
-    occurrences per 1,000 words of each text, when rates were.
+    occurrences per 1,000 words of each text, when rates were. `counts`, every word's count in
+    each text, is there when every word was asked for.
     """
 
     old_words: int
@@ -52,6 +53,7 @@ class Comparison:
     overlap: float
     lists: Lists | None = None
     rates: tuple[Change, ...] | None = None
+    counts: tuple[Change, ...] | None = None
 
 
 def _value(count: int, words: int, rate: bool) -> float:
@@ -61,11 +63,11 @@ def _value(count: int, words: int, rate: bool) -> float:
     return count * 1000 / words if words else 0.0
 
 
-def _rates(old: Counter[str], new: Counter[str]) -> tuple[Change, ...]:
-    """Every word of either text with its rate in each, in alphabetical order."""
+def _every_word(old: Counter[str], new: Counter[str], rate: bool) -> tuple[Change, ...]:
+    """Every word of either text with its count or rate in each, in alphabetical order."""
     old_words, new_words = sum(old.values()), sum(new.values())
     return tuple(
-        Change(w, _value(old[w], old_words, True), _value(new[w], new_words, True))
+        Change(w, _value(old[w], old_words, rate), _value(new[w], new_words, rate))
         for w in sorted(old.keys() | new.keys())
     )
 
@@ -97,7 +99,11 @@ def _lists(old: Counter[str], new: Counter[str], show: int, rate: bool) -> Lists
 
 
 def compare(
-    old: Counter[str], new: Counter[str], show: int | None = None, rate: bool = False
+    old: Counter[str],
+    new: Counter[str],
+    show: int | None = None,
+    rate: bool = False,
+    every_word: bool = False,
 ) -> Comparison:
     """Compare the tally of an old text with the tally of a new one."""
     shared = len(old.keys() & new.keys())
@@ -112,5 +118,6 @@ def compare(
         only_in_new=len(new) - shared,
         overlap=shared / either if either else 0.0,
         lists=None if show is None else _lists(old, new, show, rate),
-        rates=_rates(old, new) if rate else None,
+        rates=_every_word(old, new, True) if rate else None,
+        counts=_every_word(old, new, False) if every_word else None,
     )

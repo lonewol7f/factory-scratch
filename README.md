@@ -98,6 +98,51 @@ changed most:
 uv run wordtally-compare --min-length 4 --ignore ignore.txt --show 5 old.txt new.txt
 ```
 
+`--format json` prints one JSON object on one line in place of the text, for a script to read:
+
+```bash
+uv run wordtally-compare --format json old.txt new.txt
+```
+
+```json
+{"old": {"path": "old.txt", "words": 9, "distinct": 6}, "new": {"path": "new.txt", "words": 9, "distinct": 7}, "shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625}
+```
+
+With `--show N` it also has `lists`, holding `only_in_old`, `only_in_new` and `changed_most`.
+
+`--format csv` prints every word of either text in alphabetical order, with its count in each and the new count less the old one. `--show` makes no difference to it.
+
+```bash
+uv run wordtally-compare --format csv old.txt new.txt
+```
+
+```text
+word,old,new,change
+a,0,1,1
+cat,2,0,-2
+dog,0,2,2
+on,1,1,0
+ran,1,1,0
+sat,1,1,0
+sofa,1,1,0
+the,3,2,-1
+```
+
+With `--rate`, the JSON lists and the three CSV columns hold rates to one decimal place. `--format text` is the default.
+
+`--out FILE` writes the output, in whichever format, to FILE as UTF-8 and prints nothing. `--fail-under X`, with X from 0 to 1, makes the exit code 3 when the overlap is below X; the output is the same either way.
+
+```bash
+uv run wordtally-compare --format json --out result.json --fail-under 0.7 old.txt new.txt
+```
+
+The exit codes are:
+
+- `0`: the texts were compared, and the overlap is not below `--fail-under`
+- `1`: something went wrong, such as a file that can't be read or written
+- `2`: a usage error
+- `3`: the overlap is below `--fail-under`
+
 ## Develop
 
 ```bash
