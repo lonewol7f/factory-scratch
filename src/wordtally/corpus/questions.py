@@ -2,7 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass, replace
-from itertools import islice
+from itertools import combinations, islice
 from math import log
 from typing import Literal
 
@@ -100,15 +100,61 @@ class Overlap:
 
 def alike(tallies: dict[str, Counter[str]], name: str, top: int = 5) -> list[Overlap]:
     """The `top` texts most alike to `name`, the most alike first, ties in order of name."""
-    own = tallies[name].keys()
     others = [
-        # Two texts without a word have no word in either to divide by.
-        Overlap(other, len(own & counts.keys()) / max(1, len(own | counts.keys())))
+        Overlap(other, _overlap(tallies[name], counts))
         for other, counts in tallies.items()
         if other != name
     ]
     others.sort(key=lambda found: (-found.overlap, found.name))
     return others[:top]
+
+
+@dataclass(frozen=True)
+class CommonWord:
+    """A word of the corpus, how often it comes in it and how many texts have it."""
+
+    word: str
+    count: int
+    texts: int
+
+
+def common_words(tallies: dict[str, Counter[str]], top: int = 10) -> list[CommonWord]:
+    """The `top` most common words of the corpus, the most common first.
+
+    Among words with as many, the one in more texts comes first, then alphabetical order.
+    """
+    counts: Counter[str] = Counter()
+    for held in tallies.values():
+        counts.update(held)
+    having = Counter(word for held in tallies.values() for word in held)
+    found = [CommonWord(word, count, having[word]) for word, count in counts.items()]
+    found.sort(key=lambda common: (-common.count, -common.texts, common.word))
+    return found[:top]
+
+
+@dataclass(frozen=True)
+class Pair:
+    """Two texts, `first` the one whose name comes first in order, and their unrounded overlap."""
+
+    first: str
+    second: str
+    overlap: float
+
+
+def pairs(tallies: dict[str, Counter[str]], top: int = 5) -> list[Pair]:
+    """The `top` most alike pairs of texts, ties in order of the first name, then the second."""
+    found = (
+        Pair(first, second, _overlap(tallies[first], tallies[second]))
+        for first, second in combinations(sorted(tallies), 2)
+    )
+    # Stable, and `combinations` gives the pairs in order of name.
+    return sorted(found, key=lambda pair: pair.overlap, reverse=True)[:top]
+
+
+def _overlap(one: Counter[str], other: Counter[str]) -> float:
+    """The share of the distinct words of either text that both have."""
+    # Two texts without a word have no word in either to divide by.
+    return len(one.keys() & other.keys()) / max(1, len(one.keys() | other.keys()))
 
 
 def _lines_with(lines: list[str], words: list[str], most: int) -> list[Line]:

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import get_args
 
 from wordtally.cli import _positive_int
-from wordtally.corpus import index, questions, texts
+from wordtally.corpus import index, questions, report, texts
 from wordtally.tally import words
 
 
@@ -25,8 +25,7 @@ def _table(listing: questions.Listing) -> str:
         f"{name:<{name_width}}  {words:>{words_width}}  {distinct:>{distinct_width}}"
         for name, words, distinct in rows
     ]
-    total = listing.total
-    lines.append(f"{total.texts} texts, {total.words} words, {total.distinct} distinct")
+    lines.append(report.total_line(listing.total))
     return "\n".join(lines)
 
 
@@ -169,6 +168,17 @@ def main(argv: list[str] | None = None) -> int:
     alike_parser.add_argument(
         "--top", type=_positive_int, default=5, metavar="N", help="List N texts; without it, 5."
     )
+    report_parser = commands.add_parser("report", help="Write a report of the corpus.")
+    report_parser.add_argument("folder")
+    report_parser.add_argument(
+        "--format",
+        choices=("markdown", "html"),
+        default="markdown",
+        help="Write Markdown, or one HTML page.",
+    )
+    report_parser.add_argument(
+        "--out", metavar="FILE", help="Write the report to FILE and print nothing."
+    )
     args = parser.parse_args(argv)
     # Asked of the argument as given: `Path("")` would be the current folder.
     if not os.path.isdir(args.folder):
@@ -201,8 +211,8 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
         known = index.known(folder)
         if known is None:
             return _fail(no_index)
-        report, code = _status(list(texts.compare(folder, known)))
-        print(report)
+        answer, code = _status(list(texts.compare(folder, known)))
+        print(answer)
         return code
     tallies = index.read(folder)
     if tallies is None:
@@ -241,6 +251,20 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
         else:
             shown = [f"{other.overlap:.3f} {other.name}" for other in others]
             print("\n".join(shown) or "no other text")
+        return 0
+    if args.command == "report":
+        write = report.html if args.format == "html" else report.markdown
+        # Made absolute first: `.` has no name of its own.
+        written = write(report.build(Path(os.path.abspath(folder)).name, tallies))
+        if args.out is None:
+            sys.stdout.write(written)
+            return 0
+        try:
+            # Not `Path(args.out)`: that would take `""` for the current folder.
+            with open(args.out, "wb") as file:
+                file.write(written.encode())
+        except OSError as error:
+            return _fail(f"can't write {args.out}: {error.strerror}")
         return 0
     listing = questions.listing(tallies, args.sort)
     print(json.dumps(asdict(listing), ensure_ascii=False) if args.json else _table(listing))

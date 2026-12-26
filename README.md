@@ -165,6 +165,53 @@ uv run wordtally-corpus alike notes a.txt
 
 The most alike come first, ties in order of name. `--top N` says how many texts, N at least 1; without it, 5. With no other text it prints `no other text`. `--json` prints the answer as one JSON object.
 
+`report` prints a report of the whole corpus in Markdown:
+
+```bash
+uv run wordtally-corpus report notes
+```
+
+````text
+# Corpus report: notes
+
+2 texts, 5 words, 3 distinct
+
+## Texts
+
+| name | words | distinct | keywords |
+| --- | --- | --- | --- |
+| a.txt | 3 | 2 | cat, dog |
+| b.txt | 2 | 2 | bird, dog |
+
+## Most common words
+
+| word | count | texts |
+| --- | --- | --- |
+| dog | 2 | 2 |
+| cat | 2 | 1 |
+| bird | 1 | 1 |
+
+## Most alike
+
+| first | second | overlap |
+| --- | --- | --- |
+| a.txt | b.txt | 0.333 |
+````
+
+`Texts` has every text in order of name, with its five keywords. `Most common words` has the ten most common words of the corpus and how many texts have each; among words with the same count, the one in more texts comes first, then alphabetical order. `Most alike` has the five pairs of texts with the highest overlap, ties in order of name; with fewer than two texts it says `Fewer than two texts.` instead. The same index always gives the same report, byte for byte.
+
+`--out FILE` writes the report to FILE as UTF-8 and prints nothing:
+
+```bash
+uv run wordtally-corpus report --out report.md notes
+```
+
+`--format html` writes the same report as one HTML page that stands alone, with no script and nothing loaded from elsewhere:
+
+```bash
+uv run wordtally-corpus report --format html --out report.html notes
+```
+
 ## Develop
 
 ```bash

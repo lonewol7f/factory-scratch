@@ -908,3 +908,234 @@ def test_a_name_the_index_does_not_have_is_an_error(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == "wordtally-corpus: no text named c.txt in the index\n"
+
+
+REPORT = """\
+# Corpus report: notes
+
+2 texts, 5 words, 3 distinct
+
+## Texts
+
+| name | words | distinct | keywords |
+| --- | --- | --- | --- |
+| a.txt | 3 | 2 | cat, dog |
+| b.txt | 2 | 2 | bird, dog |
+
+## Most common words
+
+| word | count | texts |
+| --- | --- | --- |
+| dog | 2 | 2 |
+| cat | 2 | 1 |
+| bird | 1 | 1 |
+
+## Most alike
+
+| first | second | overlap |
+| --- | --- | --- |
+| a.txt | b.txt | 0.333 |
+"""
+
+
+def test_the_installed_command_reports_a_folder_in_markdown(tmp_path: Path) -> None:
+    write(tmp_path / "notes", NOTES)
+    installed(tmp_path, "index", "notes")
+    result = installed(tmp_path, "report", "notes")
+    assert result.stdout == REPORT
+    assert result.returncode == 0
+
+
+def reported(
+    capsys: pytest.CaptureFixture[str], folder: Path, texts: dict[str, str], *args: str
+) -> str:
+    """What `report` prints for `folder` once `texts` are in it and indexed."""
+    write(folder, texts)
+    run(capsys, "index", str(folder))
+    return run(capsys, "report", str(folder), *args)
+
+
+def test_report_out_writes_the_report_to_a_file_and_prints_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = reported(capsys, tmp_path / "notes", NOTES)
+    out = tmp_path / "report.md"
+    assert run(capsys, "report", str(tmp_path / "notes"), "--out", str(out)) == ""
+    assert out.read_bytes() == printed.encode()
+
+
+def test_report_out_writes_the_html_page_to_a_file_and_prints_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = reported(capsys, tmp_path / "notes", NOTES, "--format", "html")
+    assert printed.startswith("<!DOCTYPE html>\n")
+    out = tmp_path / "report.html"
+    folder = str(tmp_path / "notes")
+    assert run(capsys, "report", folder, "--format", "html", "--out", str(out)) == ""
+    assert out.read_bytes() == printed.encode()
+
+
+PAGE = """\
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Corpus report: a&amp;b</title>
+</head>
+<body>
+<h1>Corpus report: a&amp;b</h1>
+<p>2 texts, 5 words, 3 distinct</p>
+<h2>Texts</h2>
+<table>
+<tr><th>name</th><th>words</th><th>distinct</th><th>keywords</th></tr>
+<tr><td>&lt;a&gt;.txt</td><td>3</td><td>2</td><td>cat, dog</td></tr>
+<tr><td>b.txt</td><td>2</td><td>2</td><td>bird, dog</td></tr>
+</table>
+<h2>Most common words</h2>
+<table>
+<tr><th>word</th><th>count</th><th>texts</th></tr>
+<tr><td>dog</td><td>2</td><td>2</td></tr>
+<tr><td>cat</td><td>2</td><td>1</td></tr>
+<tr><td>bird</td><td>1</td><td>1</td></tr>
+</table>
+<h2>Most alike</h2>
+<table>
+<tr><th>first</th><th>second</th><th>overlap</th></tr>
+<tr><td>&lt;a&gt;.txt</td><td>b.txt</td><td>0.333</td></tr>
+</table>
+</body>
+</html>
+"""
+
+
+def test_report_in_html_is_one_page_with_the_names_escaped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = {"<a>.txt": "cat cat dog", "b.txt": "dog bird"}
+    assert reported(capsys, tmp_path / "a&b", held, "--format", "html") == PAGE
+
+
+def test_report_of_one_text_says_there_are_fewer_than_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = reported(capsys, tmp_path, {"a.txt": "cat"})
+    assert printed.endswith("\n## Most alike\n\nFewer than two texts.\n")
+    page = run(capsys, "report", str(tmp_path), "--format", "html")
+    assert page.endswith("<h2>Most alike</h2>\n<p>Fewer than two texts.</p>\n</body>\n</html>\n")
+
+
+def test_report_writes_a_bar_in_a_name_with_a_backslash(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = reported(capsys, tmp_path, {"a|b.txt": "cat", "c.txt": "cat"})
+    assert "\n| a\\|b.txt | 1 | 1 | cat |\n" in printed
+    assert "\n| a\\|b.txt | c.txt | 1.000 |\n" in printed
+    assert "a|b" not in printed
+
+
+def section(printed: str, heading: str) -> list[str]:
+    """The rows of the table under `heading` in a Markdown report."""
+    lines = printed.split(f"## {heading}\n\n")[1].split("\n\n")[0].splitlines()
+    return lines[2:]
+
+
+def test_report_shows_the_ten_most_common_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = {"a.txt": "z z b c d e f g h i j k l", "b.txt": "m m", "c.txt": "m z"}
+    held["b.txt"] += " y"
+    held["c.txt"] += " y"
+    assert section(reported(capsys, tmp_path, held), "Most common words") == [
+        # Three each: z is in two texts, as m is, so the alphabet decides.
+        "| m | 3 | 2 |",
+        "| z | 3 | 2 |",
+        "| y | 2 | 2 |",
+        "| b | 1 | 1 |",
+        "| c | 1 | 1 |",
+        "| d | 1 | 1 |",
+        "| e | 1 | 1 |",
+        "| f | 1 | 1 |",
+        "| g | 1 | 1 |",
+        "| h | 1 | 1 |",
+    ]
+
+
+def test_report_shows_the_five_pairs_with_the_highest_overlap(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = {"d.txt": "cat dog", "c.txt": "cat", "b.txt": "cat", "a.txt": "cat dog"}
+    assert section(reported(capsys, tmp_path, held), "Most alike") == [
+        "| a.txt | d.txt | 1.000 |",
+        "| b.txt | c.txt | 1.000 |",
+        "| a.txt | b.txt | 0.500 |",
+        "| a.txt | c.txt | 0.500 |",
+        "| b.txt | d.txt | 0.500 |",
+    ]
+
+
+def test_report_of_a_text_without_a_word_says_so_as_keywords_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = reported(capsys, tmp_path, {"a.txt": ""})
+    assert section(printed, "Texts") == ["| a.txt | 0 | 0 | (no words) |"]
+
+
+def test_report_names_the_folder_however_it_is_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "notes", NOTES)
+    monkeypatch.chdir(tmp_path / "notes")
+    run(capsys, "index", ".")
+    assert run(capsys, "report", ".") == REPORT
+
+
+def test_report_out_that_cannot_be_written_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    out = str(tmp_path / "gone" / "report.md")
+    assert main(["report", str(tmp_path), "--out", out]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"wordtally-corpus: can't write {out}: No such file or directory\n"
+
+
+@pytest.mark.parametrize("form", ["markdown", "html"])
+def test_report_of_the_same_index_is_the_same_every_time(tmp_path: Path, form: str) -> None:
+    write(tmp_path / "notes", {"a.txt": "cat dog bird", "b.txt": "bird dog cat", "c.txt": "eel"})
+    installed(tmp_path, "index", "notes")
+    # Separate runs, so that each has its own order of the words in a set.
+    first, *others = [installed(tmp_path, "report", "notes", "--format", form) for _ in range(4)]
+    assert first.returncode == 0
+    assert [other.stdout for other in others] == [first.stdout] * 3
+
+
+def test_report_leaves_out_the_words_the_index_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "notes", {"a.txt": "cat horse zebra", "b.txt": "horse ox"})
+    ignored = ignore_file(tmp_path, "zebra\n")
+    run(capsys, "index", str(tmp_path / "notes"), "--min-length", "4", "--ignore", ignored)
+    printed = run(capsys, "report", str(tmp_path / "notes"))
+    assert "\n2 texts, 2 words, 1 distinct\n" in printed
+    assert section(printed, "Texts") == [
+        "| a.txt | 1 | 1 | horse |",
+        "| b.txt | 1 | 1 | horse |",
+    ]
+    assert section(printed, "Most common words") == ["| horse | 2 | 2 |"]
+    assert section(printed, "Most alike") == ["| a.txt | b.txt | 1.000 |"]
+
+
+def test_report_without_an_index_names_the_command_and_writes_no_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    out = tmp_path / "report.md"
+    assert main(["report", str(folder), "--out", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"wordtally-corpus: no index in {folder}; run: wordtally-corpus index {folder}\n"
+    )
+    assert not out.exists()
