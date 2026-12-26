@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from itertools import combinations, islice
 from math import log
 from typing import Literal
+from unicodedata import normalize
 
 from wordtally.tally import words as words_of
 
@@ -67,6 +68,18 @@ class TextKeywords:
 
     name: str
     keywords: list[Keyword]
+
+
+def named(tallies: dict[str, Counter[str]], name: str) -> str | None:
+    """The name under which `tallies` has the text called `name`, or None without one.
+
+    That very name comes first. Without it, the first in order of name of those canonically
+    equivalent to it, since file systems differ in how they store an accented letter.
+    """
+    if name in tallies:
+        return name
+    wanted = normalize("NFC", name)
+    return next((held for held in sorted(tallies) if normalize("NFC", held) == wanted), None)
 
 
 def keywords(

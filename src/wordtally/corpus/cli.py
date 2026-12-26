@@ -262,8 +262,11 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
             print("\n".join(map(_found, matches)) or "no text found")
         return 0 if matches else 1
     if args.command in ("keywords", "alike"):
-        if args.name is not None and args.name not in tallies:
-            return _fail(f"no text named {args.name} in the index")
+        if args.name is not None:
+            found = questions.named(tallies, args.name)
+            if found is None:
+                return _fail(f"no text named {args.name} in the index")
+            args.name = found
     if args.command == "keywords":
         weighed = questions.keywords(tallies, args.name, args.top)
         if args.json:

@@ -1395,3 +1395,100 @@ def test_report_without_an_index_names_the_command_and_writes_no_file(
         f"wordtally-corpus: no index in {folder}; run: wordtally-corpus index {folder}\n"
     )
     assert not out.exists()
+
+
+# `é` as one character, and as `e` with a separate accent, as macOS often stores it.
+COMPOSED = "caf\u00e9"
+DECOMPOSED = "cafe\u0301"
+
+
+def test_keywords_finds_a_text_stored_with_a_separate_accent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {f"{DECOMPOSED}.txt": "cat cat dog"})
+    run(capsys, "index", str(tmp_path))
+    asked = ("keywords", str(tmp_path), f"{COMPOSED}.txt")
+    assert run(capsys, *asked) == f"{DECOMPOSED}.txt: cat, dog\n"
+    assert run(capsys, *asked, "--weights") == f"{DECOMPOSED}.txt: cat (0.6667), dog (0.3333)\n"
+
+
+@pytest.mark.parametrize("command", ["keywords", "alike"])
+def test_a_text_stored_composed_is_found_by_the_name_typed_decomposed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path, {f"{COMPOSED}.txt": "cat cat dog", "a.txt": "cat cat dog"})
+    run(capsys, "index", str(tmp_path))
+    typed = run(capsys, command, str(tmp_path), f"{DECOMPOSED}.txt")
+    assert typed == run(capsys, command, str(tmp_path), f"{COMPOSED}.txt")
+
+
+def add_to_index(folder: Path, held: str, renamed: str) -> None:
+    """Give the text `held` the name `renamed` in the index of `folder`, by hand.
+
+    Some file systems, as that of macOS, can't keep two forms of one name as two files.
+    """
+    with closing(sqlite3.connect(folder / ".wordtally" / "index.db")) as db, db:
+        db.execute("UPDATE texts SET name = ? WHERE name = ?", (renamed, held))
+
+
+def test_each_form_of_a_name_answers_for_the_text_with_exactly_that_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {f"{DECOMPOSED}.txt": "cat", "other.txt": "dog"})
+    run(capsys, "index", str(tmp_path))
+    add_to_index(tmp_path, "other.txt", f"{COMPOSED}.txt")
+    for name, word in ((f"{DECOMPOSED}.txt", "cat"), (f"{COMPOSED}.txt", "dog")):
+        assert run(capsys, "keywords", str(tmp_path), name) == f"{name}: {word}\n"
+        assert run(capsys, "alike", str(tmp_path), name).startswith("0.000 ")
+
+
+def test_of_several_equivalent_names_the_first_in_order_of_name_is_taken(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Three ways to write one letter: the angstrom sign, `A` and a ring, and the letter whole.
+    write(tmp_path, {"a.txt": "dog", "b.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    add_to_index(tmp_path, "a.txt", "\u212b.txt")
+    add_to_index(tmp_path, "b.txt", "A\u030a.txt")
+    assert run(capsys, "keywords", str(tmp_path), "\u00c5.txt") == "A\u030a.txt: cat\n"
+
+
+def test_alike_does_not_list_the_text_named_in_another_form(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {f"{DECOMPOSED}.txt": "cat cat dog", "a.txt": "cat cat dog"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "alike", str(tmp_path), f"{COMPOSED}.txt") == "1.000 a.txt\n"
+
+
+@pytest.mark.parametrize("command", ["keywords", "alike"])
+def test_the_name_of_a_folder_is_found_in_another_form(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path, {f"{DECOMPOSED}/b.txt": "cat", "a.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    typed = run(capsys, command, str(tmp_path), f"{COMPOSED}/b.txt")
+    assert typed == run(capsys, command, str(tmp_path), f"{DECOMPOSED}/b.txt")
+
+
+@pytest.mark.parametrize("command", ["keywords", "alike"])
+def test_json_names_a_text_found_in_another_form_as_the_index_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path, {f"{DECOMPOSED}.txt": "cat", "a.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    held = json.loads(run(capsys, command, str(tmp_path), f"{COMPOSED}.txt", "--json"))
+    named = held["texts"][0] if command == "keywords" else held
+    assert named["name"] == f"{DECOMPOSED}.txt"
+
+
+@pytest.mark.parametrize("command", ["keywords", "alike"])
+def test_a_name_without_the_accent_is_not_that_of_a_text_with_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path, {f"{COMPOSED}.txt": "cat"})
+    run(capsys, "index", str(tmp_path))
+    assert main([command, str(tmp_path), "cafe.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "wordtally-corpus: no text named cafe.txt in the index\n"

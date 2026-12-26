@@ -165,6 +165,8 @@ uv run wordtally-corpus alike notes a.txt
 
 The most alike come first, ties in order of name. `--top N` says how many texts, N at least 1; without it, 5. With no other text it prints `no other text`. `--json` prints the answer as one JSON object.
 
+`keywords` and `alike` find the text named also when its accented letters are stored in another form than you type them, as one character or as a letter and a separate accent (canonical equivalence in Unicode). A text with exactly the name typed comes first; without one, the first in order of name of the equivalent ones. The answer shows the name as the index has it.
+
 `report` prints a report of the whole corpus in Markdown:
 
 ```bash
