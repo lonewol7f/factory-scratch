@@ -4,11 +4,12 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
 
-from wordtally.corpus import index, questions
+from wordtally.corpus import index, questions, texts
 
 
 def _table(listing: questions.Listing) -> str:
@@ -27,6 +28,28 @@ def _table(listing: questions.Listing) -> str:
     return "\n".join(lines)
 
 
+def _what_changed(counts: Counter[texts.Kind]) -> str:
+    """How many texts are new, changed and removed, as `index` and `status` say it."""
+    return f"{counts['new']} new, {counts['changed']} changed, {counts['removed']} removed"
+
+
+def _status(differences: list[texts.Difference]) -> tuple[str, int]:
+    """What `status` prints for `differences`, and the exit code for it."""
+    concerned = sorted(
+        (difference.name, difference.kind)
+        for difference in differences
+        if isinstance(difference, texts.Updated | texts.Removed)
+    )
+    if not concerned:
+        # A text `index` would skip and doesn't have is no part of this count.
+        held = sum(isinstance(difference, texts.Unchanged) for difference in differences)
+        return f"up to date: {held} texts", 0
+    counts: Counter[texts.Kind] = Counter(kind for _, kind in concerned)
+    lines = [f"out of date: {_what_changed(counts)}"]
+    lines += [f"{kind} {name}" for name, kind in concerned]
+    return "\n".join(lines), 3
+
+
 def _fail(message: str) -> int:
     """Say what went wrong, and give the exit code for it."""
     print(f"wordtally-corpus: {message}", file=sys.stderr)
@@ -37,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     """Index a folder of texts and answer questions from the index."""
     parser = argparse.ArgumentParser(prog="wordtally-corpus", description=main.__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    index_parser = commands.add_parser("index", help="Build the index of a folder.")
+    index_parser = commands.add_parser("index", help="Bring the index of a folder up to date.")
     index_parser.add_argument("folder")
     list_parser = commands.add_parser("list", help="List the texts in the index.")
     list_parser.add_argument("folder")
@@ -48,18 +71,32 @@ def main(argv: list[str] | None = None) -> int:
         help="Put the texts in order of name, or the largest first.",
     )
     list_parser.add_argument("--json", action="store_true", help="Print one JSON object.")
+    status_parser = commands.add_parser("status", help="Say whether the index is up to date.")
+    status_parser.add_argument("folder")
     args = parser.parse_args(argv)
     # Asked of the argument as given: `Path("")` would be the current folder.
     if not os.path.isdir(args.folder):
         return _fail(f"{args.folder} is not a folder")
     folder = Path(args.folder)
     if args.command == "index":
-        count = index.build(folder)
-        print(f"indexed {count} texts: {count} new, 0 changed, 0 removed, 0 unchanged")
-        return 0
+        update = index.update(folder)
+        for name, reason in sorted(update.skipped.items()):
+            _fail(f"skipped {name}: {reason}")
+        counts = update.counts
+        held = counts["new"] + counts["changed"] + counts["unchanged"]
+        print(f"indexed {held} texts: {_what_changed(counts)}, {counts['unchanged']} unchanged")
+        return 1 if update.skipped else 0
+    no_index = f"no index in {args.folder}; run: wordtally-corpus index {args.folder}"
+    if args.command == "status":
+        known = index.known(folder)
+        if known is None:
+            return _fail(no_index)
+        report, code = _status(list(texts.compare(folder, known)))
+        print(report)
+        return code
     tallies = index.read(folder)
     if tallies is None:
-        return _fail(f"no index in {args.folder}; run: wordtally-corpus index {args.folder}")
+        return _fail(no_index)
     listing = questions.listing(tallies, args.sort)
     print(json.dumps(asdict(listing), ensure_ascii=False) if args.json else _table(listing))
     return 0

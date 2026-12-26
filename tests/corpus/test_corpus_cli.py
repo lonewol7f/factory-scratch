@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -199,7 +200,7 @@ def test_an_index_run_that_is_cut_off_leaves_the_index_as_it_was(
     assert run(capsys, "list", str(tmp_path)) == before
 
 
-@pytest.mark.parametrize("command", ["index", "list"])
+@pytest.mark.parametrize("command", ["index", "list", "status"])
 def test_a_folder_that_is_not_one_is_an_error(
     command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -224,3 +225,209 @@ def test_list_without_an_index_is_an_error_and_creates_nothing(
     )
     assert captured.out == ""
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_status_without_an_index_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    assert main(["status", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == (
+        f"wordtally-corpus: no index in {tmp_path}; run: wordtally-corpus index {tmp_path}\n"
+    )
+    assert captured.out == ""
+
+
+def test_index_counts_what_is_new_changed_removed_and_unchanged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES | {"c.txt": "eel"})
+    run(capsys, "index", str(tmp_path))
+    write(tmp_path, {"a.txt": "one two three four", "d.txt": "fish"})
+    (tmp_path / "b.txt").unlink()
+    assert run(capsys, "index", str(tmp_path)) == (
+        "indexed 3 texts: 1 new, 1 changed, 1 removed, 1 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)) == (
+        "name   words  distinct\n"
+        "a.txt      4         4\n"
+        "c.txt      1         1\n"
+        "d.txt      1         1\n"
+        "3 texts, 6 words, 6 distinct\n"
+    )
+
+
+def test_a_second_index_does_not_read_an_unchanged_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    # Changes neither the size nor the time of last change, and reading it would fail.
+    (tmp_path / "a.txt").chmod(0)
+    assert run(capsys, "index", str(tmp_path)) == (
+        "indexed 2 texts: 0 new, 0 changed, 0 removed, 2 unchanged\n"
+    )
+
+
+def move_time(path: Path) -> None:
+    """Move the time of last change of `path` without changing its content."""
+    later = path.stat().st_mtime_ns + 1_000_000_000
+    os.utime(path, ns=(later, later))
+
+
+def test_a_text_whose_time_alone_moved_is_unchanged_and_not_read_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    move_time(tmp_path / "a.txt")
+    unchanged = "indexed 2 texts: 0 new, 0 changed, 0 removed, 2 unchanged\n"
+    assert run(capsys, "index", str(tmp_path)) == unchanged
+    # The index has the new time now, so the next run has no reason to read it.
+    (tmp_path / "a.txt").chmod(0)
+    assert run(capsys, "index", str(tmp_path)) == unchanged
+
+
+def test_a_text_that_is_not_utf8_is_skipped_and_the_rest_indexed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    (tmp_path / "bad.txt").write_bytes(b"caf\xe9")
+    assert main(["index", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "wordtally-corpus: skipped bad.txt: not UTF-8 text\n"
+    assert captured.out == "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+
+
+def test_a_text_that_cannot_be_read_is_skipped_with_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES | {"c.txt": "eel"})
+    (tmp_path / "c.txt").chmod(0)
+    assert main(["index", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "wordtally-corpus: skipped c.txt: Permission denied\n"
+    assert captured.out == "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+
+
+def test_an_indexed_text_that_becomes_invalid_utf8_is_removed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / "b.txt").write_bytes(b"caf\xe9")
+    assert main(["index", str(tmp_path)]) == 1
+    assert capsys.readouterr().out == (
+        "indexed 1 texts: 0 new, 0 changed, 1 removed, 1 unchanged\n"
+    )
+    assert run(capsys, "list", str(tmp_path)).endswith("\n1 texts, 3 words, 2 distinct\n")
+
+
+def test_status_of_a_current_index_is_up_to_date(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "status", str(tmp_path)) == "up to date: 2 texts\n"
+    move_time(tmp_path / "a.txt")
+    assert run(capsys, "status", str(tmp_path)) == "up to date: 2 texts\n"
+
+
+def test_status_names_each_text_concerned_and_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    before = run(capsys, "list", str(tmp_path))
+    write(tmp_path, {"a.txt": "one two three four", "c.txt": "eel"})
+    out_of_date = "out of date: 1 new, 1 changed, 0 removed\nchanged a.txt\nnew c.txt\n"
+    for _ in range(2):
+        assert main(["status", str(tmp_path)]) == 3
+        assert capsys.readouterr().out == out_of_date
+    assert run(capsys, "list", str(tmp_path)) == before
+
+
+def test_status_counts_a_deleted_text_and_one_index_would_drop_as_removed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES | {"c.txt": "eel"})
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "c.txt").write_bytes(b"caf\xe9")
+    assert main(["status", str(tmp_path)]) == 3
+    assert capsys.readouterr().out == (
+        "out of date: 0 new, 0 changed, 2 removed\nremoved b.txt\nremoved c.txt\n"
+    )
+
+
+def test_status_says_nothing_of_a_text_index_would_skip_and_does_not_have(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / "bad.txt").write_bytes(b"caf\xe9")
+    assert main(["status", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "up to date: 2 texts\n"
+    assert captured.err == ""
+
+
+def test_status_does_not_store_a_moved_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    move_time(tmp_path / "a.txt")
+    run(capsys, "status", str(tmp_path))
+    # The index still has the old time, so `index` has to read the text, and can't.
+    (tmp_path / "a.txt").chmod(0)
+    assert main(["index", str(tmp_path)]) == 1
+    assert capsys.readouterr().err == "wordtally-corpus: skipped a.txt: Permission denied\n"
+
+
+def test_a_text_in_a_folder_that_cannot_be_entered_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"part/a.txt": "one"})
+    # The folder can be listed, but no file in it can be reached.
+    (tmp_path / "part").chmod(0o600)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+    finally:
+        (tmp_path / "part").chmod(0o700)
+    assert capsys.readouterr().err == "wordtally-corpus: skipped part/a.txt: Permission denied\n"
+
+
+def test_an_indexed_text_in_a_folder_that_cannot_be_listed_is_skipped_and_removed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "one", "part/b.txt": "two"})
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / "part").chmod(0)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+    finally:
+        (tmp_path / "part").chmod(0o700)
+    captured = capsys.readouterr()
+    assert captured.err == "wordtally-corpus: skipped part/b.txt: Permission denied\n"
+    assert captured.out == "indexed 1 texts: 0 new, 0 changed, 1 removed, 1 unchanged\n"
+
+
+def test_every_indexed_text_is_named_when_the_folder_itself_cannot_be_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"b.txt": "one", "part/a.txt": "two"})
+    run(capsys, "index", str(tmp_path))
+    # It can still be entered, so the index in it can be reached.
+    tmp_path.chmod(0o300)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+    finally:
+        tmp_path.chmod(0o700)
+    captured = capsys.readouterr()
+    assert captured.err == (
+        "wordtally-corpus: skipped b.txt: Permission denied\n"
+        "wordtally-corpus: skipped part/a.txt: Permission denied\n"
+    )
+    assert captured.out == "indexed 0 texts: 0 new, 0 changed, 2 removed, 0 unchanged\n"

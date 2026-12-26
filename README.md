@@ -40,13 +40,27 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 
 `wordtally-corpus` keeps an index of a folder of texts and answers from it. A text is a file whose name ends in `.txt` or `.md`, anywhere under the folder, except inside a folder whose name starts with `.`; links that lead out of the folder are not followed. The examples use a folder `notes` with two texts: `a.txt` holding `cat cat dog` and `b.txt` holding `dog bird`.
 
-`index` builds the index, in `notes/.wordtally/`, which git ignores:
+`index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date:
 
 ```bash
 uv run wordtally-corpus index notes
 ```
 
-prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. Every run builds the index from nothing, so every text counts as new.
+prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. A second `index` reads only the texts that are new or whose size or time of last change differs from the one in the index; a text whose content is still the same counts as unchanged, and a text that is gone is removed. A text that can't be read or isn't valid UTF-8 is left out and named on standard error, and the exit code is then 1.
+
+`status` says whether `index` has anything to do, and changes nothing:
+
+```bash
+uv run wordtally-corpus status notes
+```
+
+prints `up to date: 2 texts`. After `a.txt` is edited and `c.txt` added, it prints this and exits with code 3:
+
+```text
+out of date: 1 new, 1 changed, 0 removed
+changed a.txt
+new c.txt
+```
 
 `list` prints each text's words and distinct words, then a line for the whole corpus, which counts a word once however many texts have it:
 
