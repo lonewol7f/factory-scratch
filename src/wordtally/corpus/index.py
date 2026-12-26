@@ -6,7 +6,7 @@ import sqlite3
 import stat
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,20 +31,42 @@ class LinkError(Exception):
     """A path of the index is a link. Its argument is that path, from the folder of texts."""
 
 
-def _unlinked(folder: Path, name: str) -> Path:
-    """The path `name` of the index of `folder`. Raises LinkError when it is a link."""
-    path = folder / name
-    if path.is_symlink():
-        raise LinkError(name)
-    return path
+def _unlinked(home: int, name: str) -> os.stat_result | None:
+    """What is at `name` in the index folder open as `home`, or None for nothing.
+
+    Raises LinkError when it is a link.
+    """
+    try:
+        info = os.lstat(name, dir_fd=home)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        raise LinkError(f".wordtally/{name}")
+    return info
 
 
-def _home(folder: Path) -> Path:
-    """The `.wordtally` of `folder`. Raises LinkError when it or a file of the index is a link."""
-    home = _unlinked(folder, ".wordtally")
-    for name in _INDEX_FILES:
-        _unlinked(folder, f".wordtally/{name}")
-    return home
+@contextmanager
+def _home(folder: Path) -> Iterator[int]:
+    """The `.wordtally` of `folder`, held open: what is in it is reached through this, so a link
+    put in its place from now on is not followed.
+
+    Raises LinkError when it or a file of the index is a link, and FileNotFoundError or
+    NotADirectoryError when there is no folder there.
+    """
+    path = folder / ".wordtally"
+    try:
+        home = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        # The error for a link differs between systems, and may be that for an ordinary file.
+        if path.is_symlink():
+            raise LinkError(".wordtally") from None
+        raise
+    try:
+        for name in _INDEX_FILES:
+            _unlinked(home, name)
+        yield home
+    finally:
+        os.close(home)
 
 
 @dataclass(frozen=True)
@@ -77,15 +99,17 @@ def update(
     A setting that is None stays as the index has it. With `full`, the index is thrown away
     first, so none is kept from it, and what state its file is in doesn't matter.
     """
-    home = _home(folder)
-    _unlinked(folder, ".wordtally/.gitignore")
-    home.mkdir(exist_ok=True)
-    _ignore_all(folder)
-    old = None if full else _read(folder, ".wordtally/index.db")
-    content, mode = old or (b"", None)
-    with _connected(content) as (db, _):
-        done = _write(db, folder, min_length, ignore)
-        _put(folder, db.serialize(), mode)
+    # What is there already, a link included, is for `_home` to judge.
+    with suppress(FileExistsError):
+        os.mkdir(folder / ".wordtally")
+    with _home(folder) as home:
+        _unlinked(home, ".gitignore")
+        _ignore_all(home)
+        old = None if full else _read(home, "index.db")
+        content, mode = old or (b"", None)
+        with _connected(content) as (db, _):
+            done = _write(db, folder, min_length, ignore)
+            _put(home, db.serialize(), mode)
     return done
 
 
@@ -116,18 +140,19 @@ def _connected(content: bytes) -> Iterator[tuple[sqlite3.Connection, int]]:
         yield empty
 
 
-def _read(folder: Path, name: str) -> tuple[bytes, int] | None:
-    """The bytes and the permissions of the file `name` of the index of `folder`, or None without
-    one. Raises LinkError when it is a link.
+def _read(home: int, name: str) -> tuple[bytes, int] | None:
+    """The bytes and the permissions of the file `name` in the index folder open as `home`, or None
+    without one. Raises LinkError when it is a link.
     """
     try:
         # Without waiting: opening a pipe would last until somebody writes to it.
-        opened = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except (FileNotFoundError, NotADirectoryError):
+        opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=home)
+    except FileNotFoundError:
         return None
     except OSError:
         # A link can't be opened this way, and neither can a socket, which is no file.
-        if stat.S_ISREG(_unlinked(folder, name).lstat().st_mode):
+        found = _unlinked(home, name)
+        if found is None or stat.S_ISREG(found.st_mode):
             raise
         return None
     try:
@@ -140,13 +165,12 @@ def _read(folder: Path, name: str) -> tuple[bytes, int] | None:
         os.close(opened)
 
 
-def _put(folder: Path, content: bytes, mode: int | None) -> None:
-    """Put a new file holding `content` in the place of the index of `folder`, with the
-    permissions `mode`, or with those of any new file for None.
+def _put(home: int, content: bytes, mode: int | None) -> None:
+    """Put a new file holding `content` in the place of the index in the index folder open as
+    `home`, with the permissions `mode`, or with those of any new file for None.
     """
     # Never written into: a new file takes its name, whatever that name led to.
-    built = folder / ".wordtally" / "index.db.new"
-    made = _create(folder, ".wordtally/index.db.new", 0o644 if mode is None else mode)
+    made = _create(home, "index.db.new", 0o644 if mode is None else mode)
     try:
         with open(made, "wb") as file:
             if mode is not None:
@@ -157,36 +181,48 @@ def _put(folder: Path, content: bytes, mode: int | None) -> None:
             os.fsync(made)
         # A journal an earlier build left, of the old index or of one it was building.
         for journal in ("index.db-journal", "index.db.new-journal"):
-            _unlinked(folder, f".wordtally/{journal}").unlink(missing_ok=True)
-        os.replace(built, folder / ".wordtally" / "index.db")
+            _delete(home, journal)
+        os.replace("index.db.new", "index.db", src_dir_fd=home, dst_dir_fd=home)
     except BaseException:
-        built.unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            os.unlink("index.db.new", dir_fd=home)
         raise
 
 
-def _create(folder: Path, name: str, mode: int) -> int:
-    """Make `name` of the index of `folder` as a new file, open to be written. An ordinary file
-    there is deleted first, never written into.
+def _delete(home: int, name: str) -> None:
+    """Delete `name` from the index folder open as `home`, when it is there.
+
+    Raises LinkError when it is a link.
+    """
+    if _unlinked(home, name):
+        with suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=home)
+
+
+def _create(home: int, name: str, mode: int) -> int:
+    """Make `name` in the index folder open as `home` as a new file, open to be written. An
+    ordinary file there is deleted first, never written into.
 
     Raises LinkError when a link is there, which making a new file never follows.
     """
-    _unlinked(folder, name).unlink(missing_ok=True)
+    _delete(home, name)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     try:
-        return os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+        return os.open(name, flags, mode, dir_fd=home)
     except FileExistsError:
-        _unlinked(folder, name)
+        _unlinked(home, name)
         raise
 
 
-def _ignore_all(folder: Path) -> None:
-    """Have the .gitignore of the index of `folder` ignore everything, without writing into one
-    already there.
+def _ignore_all(home: int) -> None:
+    """Have the .gitignore in the index folder open as `home` ignore everything, without writing
+    into one already there.
     """
-    name, everything = ".wordtally/.gitignore", b"*\n"
-    held = _read(folder, name)
+    name, everything = ".gitignore", b"*\n"
+    held = _read(home, name)
     if held and held[0] == everything:
         return
-    with open(_create(folder, name, 0o666), "wb") as file:
+    with open(_create(home, name, 0o666), "wb") as file:
         file.write(everything)
 
 
@@ -263,8 +299,10 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference, settings: Setti
 @contextmanager
 def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
     """A copy of the index of `folder` to read, or None without an index."""
-    _home(folder)
-    content, _ = _read(folder, ".wordtally/index.db") or (b"", None)
+    content = b""
+    # Without the folder, or with a file in its place, there is no index.
+    with suppress(FileNotFoundError, NotADirectoryError), _home(folder) as home:
+        content, _ = _read(home, "index.db") or (b"", None)
     with _connected(content) as (db, version):
         yield db if version else None
 

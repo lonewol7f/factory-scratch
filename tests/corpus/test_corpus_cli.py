@@ -1920,14 +1920,22 @@ def test_a_name_without_the_accent_is_not_that_of_a_text_with_it(
 
 
 def run_with_a_link_put_in(
-    root: Path, at: int, command: list[str], link: str, target: Path, make: str = "symlink"
+    root: Path,
+    at: int | str,
+    command: list[str],
+    link: str | None,
+    target: Path,
+    make: str = "symlink",
 ) -> tuple[subprocess.CompletedProcess[str], bool]:
     """Run `command` on the folder `notes` in `root`, in a process that puts a link to `target`
-    in the place of `link` in `.wordtally` just before the `at`-th file operation Python reports.
+    in the place of `link` in `.wordtally`, or of `.wordtally` itself for None, just before the
+    `at`-th file operation Python reports, or before the one it reports as `at`. A real folder in
+    that place is moved out of the way.
 
     `make` names the function of `os` that makes the link. The second value says whether the run
-    got as far as that operation.
+    got as far as that operation. The folder goes last in `command`, unless `notes` is in it.
     """
+    argv = command if "notes" in command else [*command, "notes"]
     script = f"""
 import os, sys
 from wordtally.corpus.cli import main
@@ -1940,17 +1948,19 @@ def hook(event, args):
     if busy or not (event in ("open", "sqlite3.connect") or event.startswith("os.")):
         return
     seen += 1
-    if seen == {at}:
+    if {at!r} in (seen, event):
         busy = True
-        place = os.path.join("notes", ".wordtally", {link!r})
-        if os.path.lexists(place):
+        place = os.path.join("notes", ".wordtally", *filter(None, [{link!r}]))
+        if os.path.isdir(place) and not os.path.islink(place):
+            os.rename(place, "moved")
+        elif os.path.lexists(place):
             os.unlink(place)
         os.{make}({str(target)!r}, place)
         open("put", "w").close()
         busy = False
 
 sys.addaudithook(hook)
-sys.exit(main([*{command!r}, "notes"]))
+sys.exit(main({argv!r}))
 """
     result = subprocess.run(
         [sys.executable, "-c", script], cwd=root, capture_output=True, encoding="utf-8", check=False
@@ -1961,19 +1971,24 @@ sys.exit(main([*{command!r}, "notes"]))
 def put_at_every_operation(
     tmp_path: Path,
     command: list[str],
-    link: str,
+    link: str | None,
     prepare: Callable[[Path], Path],
     make: str = "symlink",
-) -> Iterator[tuple[subprocess.CompletedProcess[str], Path, bytes | None]]:
+) -> Iterator[tuple[subprocess.CompletedProcess[str], Path, bytes | dict[str, bytes] | None]]:
     """`run_with_a_link_put_in` for every file operation of `command` in turn.
 
     `prepare` makes the folder `notes` in the empty folder it is given, and says what the link
-    is to lead to. Each time: the run, that path, and the bytes it had, None for no file.
+    is to lead to. Each time: the run, that path, and what it held: the bytes of a file, those of
+    each file of a folder, or None for nothing there.
     """
     for at in range(1, 100):
         root = tmp_path / str(at)
         target = prepare(root)
-        before = target.read_bytes() if target.exists() else None
+        before: bytes | dict[str, bytes] | None = None
+        if target.is_dir():
+            before = held(target)
+        elif target.exists():
+            before = target.read_bytes()
         result, put = run_with_a_link_put_in(root, at, command, link, target, make)
         yield result, target, before
         if not put:
@@ -2221,3 +2236,93 @@ def test_an_index_run_killed_while_it_reads_has_not_touched_the_index(
     assert index_file.read_bytes() == before
     assert not index_file.with_name("index.db-journal").exists()
     assert run(capsys, "list", str(tmp_path)) == listed
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+def test_index_refuses_a_link_put_at_the_index_folder_before_it_is_made(
+    tmp_path: Path, options: list[str]
+) -> None:
+    write(tmp_path / "notes", {"a.txt": "cat"})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    command = ["index", *options]
+    result, put = run_with_a_link_put_in(tmp_path, "os.mkdir", command, None, elsewhere)
+    assert put
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1,
+        "",
+        "wordtally-corpus: notes/.wordtally is a link and is not followed\n",
+    )
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_list_finds_no_index_in_a_file_in_the_place_of_the_index_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {".wordtally": "keep me"})
+    assert main(["list", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"wordtally-corpus: no index in {tmp_path}; run: wordtally-corpus index {tmp_path}\n"
+    )
+    assert (tmp_path / ".wordtally").read_text(encoding="utf-8") == "keep me"
+
+
+LINKED_FOLDER = (1, "", "wordtally-corpus: notes/.wordtally is a link and is not followed\n")
+
+
+@pytest.mark.parametrize("outside", ["empty", "indexed"])
+@pytest.mark.parametrize("indexed", [False, True])
+@pytest.mark.parametrize("command", [["index"], ["index", "--full"]])
+def test_index_never_changes_the_folder_a_link_put_at_the_index_folder_leads_to(
+    tmp_path: Path, command: list[str], indexed: bool, outside: str
+) -> None:
+    def prepare(root: Path) -> Path:
+        folder = write(root / "notes", {"a.txt": "cat"})
+        if indexed:
+            main(["index", str(folder)])
+            write(folder, {"a.txt": "fish"})
+        if outside == "empty":
+            (root / "elsewhere").mkdir()
+            return root / "elsewhere"
+        main(["index", str(write(root / "other", {"theirs.txt": "secret"}))])
+        write(root / "other" / ".wordtally", {".gitignore": "theirs"})
+        return root / "other" / ".wordtally"
+
+    for result, target, before in put_at_every_operation(tmp_path, command, None, prepare):
+        at = target.relative_to(tmp_path).parts[0]
+        assert held(target) == before, f"put before operation {at}"
+        if result.returncode != 0:
+            assert (result.returncode, result.stdout, result.stderr) == LINKED_FOLDER
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["status"],
+        ["list"],
+        ["search", "--context", "1", "notes", "cat"],
+        ["keywords"],
+        ["alike", "notes", "a.txt"],
+        ["report"],
+    ],
+)
+def test_a_command_never_answers_from_an_index_a_link_put_at_the_index_folder_leads_to(
+    tmp_path: Path, command: list[str]
+) -> None:
+    def prepare(root: Path) -> Path:
+        main(["index", str(write(root / "notes", NOTES))])
+        theirs = {"a.txt": "cat secret", "theirs.txt": "secret cat"}
+        main(["index", str(write(root / "other", theirs))])
+        return root / "other" / ".wordtally"
+
+    prepare(tmp_path / "control")
+    argv = command if "notes" in command else [*command, "notes"]
+    own = installed(tmp_path / "control", *argv)
+    for result, target, before in put_at_every_operation(tmp_path, command, None, prepare):
+        assert (result.returncode, result.stdout, result.stderr) in (
+            (own.returncode, own.stdout, own.stderr),
+            LINKED_FOLDER,
+        )
+        assert held(target) == before
