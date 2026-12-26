@@ -11,6 +11,7 @@ from typing import get_args
 
 from wordtally.cli import _positive_int
 from wordtally.corpus import index, questions, texts
+from wordtally.tally import words
 
 
 def _table(listing: questions.Listing) -> str:
@@ -27,6 +28,23 @@ def _table(listing: questions.Listing) -> str:
     total = listing.total
     lines.append(f"{total.texts} texts, {total.words} words, {total.distinct} distinct")
     return "\n".join(lines)
+
+
+def _found(found: questions.Found) -> str:
+    """The line for `found`, its name, counts and words, and then its lines of context."""
+    counts = ", ".join(f"{count} {word}" for word, count in found.counts.items())
+    shown = [f"{found.name}: {counts}"]
+    shown += [f"  {line.number}: {line.text}" for line in found.lines or []]
+    return "\n".join(shown)
+
+
+def _search_json(words: list[str], matches: list[questions.Found]) -> str:
+    """The answer to a search as one JSON object. A text has `lines` only when asked for."""
+    held = [asdict(found) for found in matches]
+    for text in held:
+        if text["lines"] is None:
+            del text["lines"]
+    return json.dumps({"words": words, "texts": held}, ensure_ascii=False)
 
 
 def _what_changed(counts: Counter[texts.Kind]) -> str:
@@ -49,6 +67,13 @@ def _status(differences: list[texts.Difference]) -> tuple[str, int]:
     lines = [f"out of date: {_what_changed(counts)}"]
     lines += [f"{kind} {name}" for name, kind in concerned]
     return "\n".join(lines), 3
+
+
+def _word(value: str) -> str:
+    """An argparse type for one word, as `wordtally` splits words, in lower case."""
+    if words(value) != [value.lower()]:
+        raise argparse.ArgumentTypeError(f"not one word: {value!r}")
+    return value.lower()
 
 
 def _fail(message: str) -> int:
@@ -88,6 +113,19 @@ def main(argv: list[str] | None = None) -> int:
     list_parser.add_argument("--json", action="store_true", help="Print one JSON object.")
     status_parser = commands.add_parser("status", help="Say whether the index is up to date.")
     status_parser.add_argument("folder")
+    search_parser = commands.add_parser("search", help="List the texts that have the words.")
+    search_parser.add_argument("folder")
+    search_parser.add_argument("words", nargs="+", type=_word, metavar="WORD")
+    search_parser.add_argument(
+        "--any", action="store_true", help="List the texts that have at least one of the words."
+    )
+    search_parser.add_argument("--json", action="store_true", help="Print one JSON object.")
+    search_parser.add_argument(
+        "--context",
+        type=_positive_int,
+        metavar="N",
+        help="Show up to N lines of each text that have one of the words.",
+    )
     args = parser.parse_args(argv)
     # Asked of the argument as given: `Path("")` would be the current folder.
     if not os.path.isdir(args.folder):
@@ -126,6 +164,22 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
     tallies = index.read(folder)
     if tallies is None:
         return _fail(no_index)
+    if args.command == "search":
+        settings = index.settings(folder)
+        if settings is None:
+            return _fail(no_index)
+        # A word given twice is asked for once.
+        asked = list(dict.fromkeys(args.words))
+        for word in asked:
+            if settings.leaves_out(word):
+                return _fail(f'the index leaves out "{word}"')
+        lines = None if args.context is None else index.lines(folder)
+        matches = questions.search(tallies, asked, args.any, lines, args.context or 0)
+        if args.json:
+            print(_search_json(asked, matches))
+        else:
+            print("\n".join(map(_found, matches)) or "no text found")
+        return 0 if matches else 1
     listing = questions.listing(tallies, args.sort)
     print(json.dumps(asdict(listing), ensure_ascii=False) if args.json else _table(listing))
     return 0

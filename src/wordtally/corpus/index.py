@@ -26,6 +26,9 @@ class Settings:
     min_length: int = 1
     ignore: frozenset[str] = frozenset()
 
+    def leaves_out(self, word: str) -> bool:
+        return len(word) < self.min_length or word in self.ignore
+
 
 @dataclass(frozen=True)
 class Update:
@@ -106,9 +109,9 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference, settings: Setti
             )
         case texts.Updated(name=name, fingerprint=found, text=text):
             lines = text.replace("\r\n", "\n").replace("\r", "\n").removesuffix("\n").split("\n")
-            counts = tally(text, settings.min_length)
-            for word in settings.ignore:
-                del counts[word]
+            counts = Counter(
+                {word: n for word, n in tally(text).items() if not settings.leaves_out(word)}
+            )
             db.execute(
                 "INSERT OR REPLACE INTO texts VALUES (?, ?, ?, ?, ?, ?)",
                 (
@@ -164,6 +167,21 @@ def read(folder: Path) -> dict[str, Counter[str]] | None:
             return None
         rows = db.execute("SELECT name, tally FROM texts").fetchall()
     return {name: Counter(json.loads(counts)) for name, counts in rows}
+
+
+def settings(folder: Path) -> Settings | None:
+    """Which words the index of `folder` leaves out, or None without an index."""
+    with _opened(folder) as db:
+        return None if db is None else _settings(db)
+
+
+def lines(folder: Path) -> dict[str, list[str]] | None:
+    """The lines of each text in the index of `folder`, by name, or None without an index."""
+    with _opened(folder) as db:
+        if db is None:
+            return None
+        rows = db.execute("SELECT name, lines FROM texts").fetchall()
+    return {name: json.loads(held) for name, held in rows}
 
 
 def known(folder: Path) -> dict[str, texts.Fingerprint] | None:

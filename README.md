@@ -93,6 +93,53 @@ b.txt      2         2
 
 Texts come in order of name. `--sort words` and `--sort distinct` put the largest first, and `--json` prints the same answer as one JSON object. `list` answers from the index as it is, so run `index` again after the texts change.
 
+`search` lists the texts that have every word given, with the count of each:
+
+```bash
+uv run wordtally-corpus search notes dog
+```
+
+```text
+a.txt: 1 dog
+b.txt: 1 dog
+```
+
+The text with the most occurrences of all the words together comes first, ties in order of name. Words are matched whatever their case, and each has to be one word as `wordtally` splits words. When no text is found it prints `no text found` and exits with code 1. A word the index leaves out, because it is ignored or too short, is an error. Like `list`, `search` answers from the index and never reads the texts.
+
+`--any` lists the texts that have at least one of the words:
+
+```bash
+uv run wordtally-corpus search --any notes cat bird
+```
+
+```text
+a.txt: 2 cat, 0 bird
+b.txt: 0 cat, 1 bird
+```
+
+`--context N` adds, under each text, up to N of its lines that have one of the words, with their line numbers, as they were when the text was indexed. N must be at least 1.
+
+```bash
+uv run wordtally-corpus search --context 1 notes dog
+```
+
+```text
+a.txt: 1 dog
+  1: cat cat dog
+b.txt: 1 dog
+  1: dog bird
+```
+
+`--json` prints the answer as one JSON object, with `lines` for each text when `--context` is given:
+
+```bash
+uv run wordtally-corpus search --json notes dog
+```
+
+```text
+{"words": ["dog"], "texts": [{"name": "a.txt", "counts": {"dog": 1}}, {"name": "b.txt", "counts": {"dog": 1}}]}
+```
+
 ## Develop
 
 ```bash

@@ -206,12 +206,12 @@ def test_an_index_run_that_is_cut_off_leaves_the_index_as_it_was(
     assert run(capsys, "list", str(tmp_path)) == before
 
 
-@pytest.mark.parametrize("command", ["index", "list", "status"])
+@pytest.mark.parametrize("command", [["index"], ["list"], ["status"], ["search", "cat"]])
 def test_a_folder_that_is_not_one_is_an_error(
-    command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     file = write(tmp_path, NOTES) / "a.txt"
-    assert main([command, str(file)]) == 1
+    assert main([command[0], str(file), *command[1:]]) == 1
     captured = capsys.readouterr()
     assert captured.err == f"wordtally-corpus: {file} is not a folder\n"
     assert captured.out == ""
@@ -233,11 +233,12 @@ def test_list_without_an_index_is_an_error_and_creates_nothing(
     assert sorted(tmp_path.rglob("*")) == before
 
 
-def test_status_without_an_index_is_an_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("command", [["status"], ["search", "cat"]])
+def test_status_and_search_without_an_index_are_errors(
+    command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write(tmp_path, NOTES)
-    assert main(["status", str(tmp_path)]) == 1
+    assert main([command[0], str(tmp_path), *command[1:]]) == 1
     captured = capsys.readouterr()
     assert captured.err == (
         f"wordtally-corpus: no index in {tmp_path}; run: wordtally-corpus index {tmp_path}\n"
@@ -536,8 +537,8 @@ def test_an_index_of_another_version_is_only_rebuilt_in_full(
     listed = run(capsys, "list", str(tmp_path))
     with closing(sqlite3.connect(tmp_path / ".wordtally" / "index.db")) as db:
         db.execute("PRAGMA user_version = 99")
-    for command in ("list", "status", "index"):
-        assert main([command, str(tmp_path)]) == 1
+    for command in (["list"], ["status"], ["index"], ["search", "cat"]):
+        assert main([command[0], str(tmp_path), *command[1:]]) == 1
         captured = capsys.readouterr()
         assert captured.err == (
             f"wordtally-corpus: the index in {tmp_path} is of another version; "
@@ -583,3 +584,171 @@ def test_a_min_length_under_1_is_a_usage_error(
         main(["index", "--min-length", "0", str(tmp_path)])
     assert stopped.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+def searched(
+    folder: Path, capsys: pytest.CaptureFixture[str], texts: dict[str, str] = NOTES
+) -> str:
+    """`folder`, holding `texts` and indexed, as the argument to give `search`."""
+    write(folder, texts)
+    run(capsys, "index", str(folder))
+    return str(folder)
+
+
+def test_search_lists_the_texts_that_have_every_word_with_their_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    assert run(capsys, "search", folder, "dog") == "a.txt: 1 dog\nb.txt: 1 dog\n"
+    assert run(capsys, "search", folder, "cat", "dog") == "a.txt: 2 cat, 1 dog\n"
+
+
+def test_search_matches_words_whatever_their_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    assert run(capsys, "search", folder, "DOG") == "a.txt: 1 dog\nb.txt: 1 dog\n"
+
+
+def test_search_puts_the_most_occurrences_first_and_breaks_ties_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    texts = {"a.txt": "cat dog", "b.txt": "cat cat cat dog", "c.txt": "cat dog dog dog"}
+    folder = searched(tmp_path, capsys, texts | {"d.txt": "cat cat dog dog dog"})
+    assert run(capsys, "search", folder, "dog", "cat") == (
+        "d.txt: 3 dog, 2 cat\nb.txt: 1 dog, 3 cat\nc.txt: 3 dog, 1 cat\na.txt: 1 dog, 1 cat\n"
+    )
+
+
+def test_search_any_lists_the_texts_that_have_at_least_one_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys, NOTES | {"c.txt": "eel"})
+    assert run(capsys, "search", "--any", folder, "cat", "bird") == (
+        "a.txt: 2 cat, 0 bird\nb.txt: 0 cat, 1 bird\n"
+    )
+
+
+LINES = "cats sat\n  a cat, sat  \nno match\n\tthe Cat ran\ncat again\n"
+
+
+@pytest.mark.parametrize(
+    ("most", "lines"),
+    [
+        ("1", "  2: a cat, sat\n"),
+        ("2", "  2: a cat, sat\n  4: the Cat ran\n"),
+    ],
+)
+def test_search_context_shows_the_first_lines_that_have_a_word(
+    most: str, lines: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys, {"a.txt": LINES, "b.txt": "dog\ncat"})
+    assert run(capsys, "search", "--context", most, folder, "cat") == (
+        "a.txt: 3 cat\n" + lines + "b.txt: 1 cat\n  2: cat\n"
+    )
+
+
+def test_search_context_shows_the_lines_as_they_were_indexed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    write(tmp_path, {"a.txt": "cat flap"})
+    (tmp_path / "b.txt").unlink()
+    assert run(capsys, "search", "--context", "1", folder, "dog") == (
+        "a.txt: 1 dog\n  1: cat cat dog\nb.txt: 1 dog\n  1: dog bird\n"
+    )
+
+
+def test_search_context_shows_the_whole_line_with_the_words_the_index_leaves_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "a big crane is up"})
+    run(capsys, "index", "--min-length", "4", str(tmp_path))
+    assert run(capsys, "search", "--context", "1", str(tmp_path), "crane") == (
+        "a.txt: 1 crane\n  1: a big crane is up\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "lines"),
+    [
+        ([], [dict(), dict()]),
+        (
+            ["--context", "1"],
+            [
+                dict(lines=[dict(number=1, text="cat cat dog")]),
+                dict(lines=[dict(number=1, text="dog bird")]),
+            ],
+        ),
+    ],
+)
+def test_search_json_prints_one_object_on_one_line(
+    options: list[str],
+    lines: list[dict[str, object]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = searched(tmp_path, capsys)
+    out = run(capsys, "search", "--json", *options, folder, "dog")
+    assert out.count("\n") == 1
+    assert json.loads(out) == {
+        "words": ["dog"],
+        "texts": [
+            {"name": "a.txt", "counts": {"dog": 1}, **lines[0]},
+            {"name": "b.txt", "counts": {"dog": 1}, **lines[1]},
+        ],
+    }
+    write(tmp_path, {"café.txt": "dog"})
+    run(capsys, "index", folder)
+    assert '"café.txt"' in run(capsys, "search", "--json", *options, folder, "dog")
+
+
+@pytest.mark.parametrize(
+    ("options", "printed"),
+    [
+        ([], "no text found\n"),
+        (["--json"], '{"words": ["fish"], "texts": []}\n'),
+    ],
+)
+def test_search_that_finds_no_text_says_so_and_exits_with_1(
+    options: list[str], printed: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    assert main(["search", *options, folder, "fish"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == printed
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("word", ["cat-flap", "cat!", ""])
+def test_search_for_what_is_not_one_word_is_a_usage_error(
+    word: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    with pytest.raises(SystemExit) as stopped:
+        main(["search", folder, word])
+    assert stopped.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("options", [[], ["--any"], ["--json"]])
+@pytest.mark.parametrize("word", ["cat", "BEAR"])
+def test_search_for_a_word_the_index_leaves_out_is_an_error(
+    word: str, options: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, WORDS)
+    ignored = ignore_file(tmp_path, "bear")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    assert main(["search", *options, str(tmp_path), "crane", word]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f'wordtally-corpus: the index leaves out "{word.lower()}"\n'
+    assert captured.out == ""
+
+
+def test_search_counts_a_word_given_twice_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = searched(tmp_path, capsys)
+    assert run(capsys, "search", folder, "cat", "CAT") == "a.txt: 2 cat\n"
+    out = run(capsys, "search", "--json", folder, "cat", "CAT")
+    assert json.loads(out)["words"] == ["cat"]
