@@ -94,7 +94,32 @@ changed most:
   the 333.3 -> 222.2
 ```
 
-A text that can't be read, or that isn't valid UTF-8, is named on standard error, and the exit code is 1.
+Two options leave words out of both texts and of everything the command reports, rates included. Add `--min-length N` to leave out words shorter than N characters, and `--ignore FILE` to leave out the words listed in a file:
+
+```bash
+uv run wordtally-compare --min-length 3 --ignore common.txt old.txt new.txt
+```
+
+The ignore list has one word per line, whatever its case. Blank lines and lines that start with `#` list nothing. A line that isn't a single word, such as `well-known`, leaves nothing out, because punctuation separates words:
+
+```text
+# articles
+the
+a
+```
+
+For the same two texts it prints:
+
+```text
+old: 5 words, 4 distinct
+new: 5 words, 4 distinct
+shared: 3 distinct
+only in old: 1 distinct
+only in new: 1 distinct
+overlap: 0.600
+```
+
+A text or an ignore list that can't be read, or that isn't valid UTF-8, is named on standard error, and the exit code is 1.
 
 ## Develop
 

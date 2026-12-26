@@ -2,10 +2,12 @@
 
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 
 from wordtally.compare.comparison import compare
 from wordtally.compare.text_format import as_text
+from wordtally.reading.ignore_list import read_ignore_list
 from wordtally.reading.text import ReadingError, read_text
 from wordtally.tally import tally
 
@@ -19,6 +21,12 @@ def _positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
     return number
+
+
+def _tally_file(path: Path, min_length: int, ignored: set[str]) -> Counter[str]:
+    """The tally of the text at `path`, without its short words and the ignored ones."""
+    counts = tally(read_text(path), min_length)
+    return Counter({word: count for word, count in counts.items() if word not in ignored})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,14 +45,28 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Compare by occurrences per 1,000 words of a text in place of counts.",
     )
+    parser.add_argument(
+        "--min-length",
+        type=_positive_int,
+        metavar="N",
+        default=1,
+        help="Leave out words shorter than N characters.",
+    )
+    parser.add_argument(
+        "--ignore",
+        type=Path,
+        metavar="FILE",
+        help="Leave out the words listed in FILE, one per line; # starts a comment line.",
+    )
     args = parser.parse_args(argv)
     try:
-        old = read_text(args.old)
-        new = read_text(args.new)
+        ignored = read_ignore_list(args.ignore) if args.ignore is not None else set()
+        old = _tally_file(args.old, args.min_length, ignored)
+        new = _tally_file(args.new, args.min_length, ignored)
     except ReadingError as err:
         print(f"{parser.prog}: {err}", file=sys.stderr)
         return 1
-    comparison = compare(tally(old), tally(new), by_rate=args.rate)
+    comparison = compare(old, new, by_rate=args.rate)
     print(as_text(comparison, args.show), end="")
     return 0
 

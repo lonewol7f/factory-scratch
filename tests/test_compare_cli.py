@@ -183,3 +183,115 @@ def test_a_rate_is_rounded_from_its_exact_value(
     new = write(tmp_path / "new.txt", "")
     assert main(["--rate", "--show", "2", old, new]) == 0
     assert "only in old:\n  999.6 dog\n  0.4 cat\n" in capsys.readouterr().out
+
+
+def test_min_length_leaves_short_words_out_of_the_figures_and_the_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    assert main(["--min-length", "4", "--show", "5", old, new]) == 0
+    assert capsys.readouterr().out == (
+        "old: 1 words, 1 distinct\n"
+        "new: 1 words, 1 distinct\n"
+        "shared: 1 distinct\n"
+        "only in old: 0 distinct\n"
+        "only in new: 0 distinct\n"
+        "overlap: 1.000\n"
+        "only in old:\n  (none)\n"
+        "only in new:\n  (none)\n"
+        "changed most:\n  (none)\n"
+    )
+
+
+IGNORE_LIST = "The\ndog\n\n# sofa\n"
+
+
+def test_ignore_leaves_listed_words_out_of_the_figures_and_the_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    ignore = write(tmp_path / "ignore.txt", IGNORE_LIST)
+    assert main(["--ignore", ignore, "--show", "5", old, new]) == 0
+    assert capsys.readouterr().out == (
+        "old: 6 words, 5 distinct\n"
+        "new: 5 words, 5 distinct\n"
+        "shared: 4 distinct\n"
+        "only in old: 1 distinct\n"
+        "only in new: 1 distinct\n"
+        "overlap: 0.667\n"
+        "only in old:\n  2 cat\n"
+        "only in new:\n  1 a\n"
+        "changed most:\n  (none)\n"
+    )
+
+
+def test_an_ignore_list_may_start_with_a_byte_order_mark(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    ignore = write(tmp_path / "ignore.txt", "\ufeffThe\ndog\n")
+    assert main(["--ignore", ignore, old, new]) == 0
+    assert capsys.readouterr().out.startswith("old: 6 words, 5 distinct\n")
+
+
+def test_min_length_and_ignore_leave_out_what_either_leaves_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    ignore = write(tmp_path / "ignore.txt", IGNORE_LIST)
+    assert main(["--min-length", "3", "--ignore", ignore, old, new]) == 0
+    assert capsys.readouterr().out.startswith(
+        "old: 5 words, 4 distinct\nnew: 3 words, 3 distinct\nshared: 3 distinct\n"
+    )
+
+
+def test_rates_are_per_1000_of_the_words_that_are_left(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    ignore = write(tmp_path / "ignore.txt", IGNORE_LIST)
+    assert main(["--ignore", ignore, "--rate", "--show", "1", old, new]) == 0
+    assert "only in old:\n  333.3 cat\nonly in new:\n  200.0 a\n" in capsys.readouterr().out
+
+
+def test_min_length_below_one_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--min-length", "0", old, new])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert captured.out == ""
+
+
+def test_an_ignore_list_that_does_not_exist_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    path = tmp_path / "absent.txt"
+    assert main(["--ignore", str(path), old, new]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"wordtally-compare: can't read {path}: No such file or directory\n"
+    assert captured.out == ""
+
+
+def test_an_ignore_list_that_is_not_utf_8_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = write(tmp_path / "old.txt", OLD_TEXT)
+    new = write(tmp_path / "new.txt", NEW_TEXT)
+    path = tmp_path / "ignore.txt"
+    path.write_bytes("café".encode("latin-1"))
+    assert main(["--ignore", str(path), old, new]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"wordtally-compare: {path} is not UTF-8 text\n"
+    assert captured.out == ""
