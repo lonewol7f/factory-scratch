@@ -46,7 +46,7 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 uv run wordtally-corpus index notes
 ```
 
-prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. A second `index` reads only the texts that are new or whose size or time of last change differs from the one in the index; a text whose content is still the same counts as unchanged, and a text that is gone is removed. A text that can't be read or isn't valid UTF-8 is left out and named on standard error, and the exit code is then 1.
+prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. A second `index` reads only the texts that are new or whose size or time of last change differs from the one in the index; a text whose content is still the same counts as unchanged, and a text that is gone is removed. A text that can't be read or isn't valid UTF-8 is left out and named on standard error, and the exit code is then 1. So is a folder that can't be opened; when the index has texts in it, those are named instead.
 
 `--min-length N` leaves out words shorter than N characters, N at least 1, and `--ignore FILE` leaves out the words listed in FILE, one per line, whatever their case. A listed word is split as the words of a text are, so `cat-flap` leaves out `cat` and `flap`. Both apply to everything the index answers:
 

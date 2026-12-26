@@ -442,6 +442,86 @@ def test_every_indexed_text_is_named_when_the_folder_itself_cannot_be_listed(
     assert captured.out == "indexed 0 texts: 0 new, 0 changed, 2 removed, 0 unchanged\n"
 
 
+def test_a_folder_that_cannot_be_listed_is_named_when_the_index_has_none_of_its_texts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "one", "shut/b.txt": "two"})
+    (tmp_path / "shut").chmod(0)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+        captured = capsys.readouterr()
+        assert captured.err == "wordtally-corpus: skipped shut: Permission denied\n"
+        assert captured.out == "indexed 1 texts: 1 new, 0 changed, 0 removed, 0 unchanged\n"
+        # A folder is no text, so it alone doesn't make the index out of date.
+        assert run(capsys, "status", str(tmp_path)) == "up to date: 1 texts\n"
+    finally:
+        (tmp_path / "shut").chmod(0o700)
+
+
+def test_each_folder_that_cannot_be_listed_is_named_by_its_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"part/shut/a.txt": "one", "other/shut/b.txt": "two"})
+    shut = [tmp_path / "part" / "shut", tmp_path / "other" / "shut"]
+    for folder in shut:
+        folder.chmod(0)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+    finally:
+        for folder in shut:
+            folder.chmod(0o700)
+    assert capsys.readouterr().err == (
+        "wordtally-corpus: skipped other/shut: Permission denied\n"
+        "wordtally-corpus: skipped part/shut: Permission denied\n"
+    )
+
+
+def test_a_folder_is_named_once_the_index_no_longer_holds_its_texts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "one", "part/b.txt": "two"})
+    run(capsys, "index", str(tmp_path))
+    (tmp_path / "part").chmod(0)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+        first = capsys.readouterr()
+        assert main(["index", str(tmp_path)]) == 1
+        second = capsys.readouterr()
+    finally:
+        (tmp_path / "part").chmod(0o700)
+    assert first.err == "wordtally-corpus: skipped part/b.txt: Permission denied\n"
+    assert first.out == "indexed 1 texts: 0 new, 0 changed, 1 removed, 1 unchanged\n"
+    assert second.err == "wordtally-corpus: skipped part: Permission denied\n"
+    assert second.out == "indexed 1 texts: 0 new, 0 changed, 0 removed, 1 unchanged\n"
+
+
+def test_the_folder_itself_is_named_as_a_dot_when_it_cannot_be_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    # It can still be entered and written to, so the index can be made in it.
+    tmp_path.chmod(0o300)
+    try:
+        assert main(["index", str(tmp_path)]) == 1
+    finally:
+        tmp_path.chmod(0o700)
+    captured = capsys.readouterr()
+    assert captured.err == "wordtally-corpus: skipped .: Permission denied\n"
+    assert captured.out == "indexed 0 texts: 0 new, 0 changed, 0 removed, 0 unchanged\n"
+
+
+def test_a_folder_that_cannot_be_listed_is_not_named_when_its_name_starts_with_a_dot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "one", ".shut/b.txt": "two"})
+    (tmp_path / ".shut").chmod(0)
+    try:
+        assert main(["index", str(tmp_path)]) == 0
+    finally:
+        (tmp_path / ".shut").chmod(0o700)
+    assert capsys.readouterr().err == ""
+
+
 WORDS = {"a.txt": "a an ant bear bear crane", "b.txt": "Bear deer ox"}
 
 

@@ -53,7 +53,9 @@ class Removed:
 
 @dataclass(frozen=True)
 class Skipped:
-    """A text that can't be indexed and isn't in the index, so nothing about it changes."""
+    """A text that can't be indexed, or a folder that can't be listed, of which the index
+    holds nothing, so nothing about it changes.
+    """
 
     name: str
     skipped: str
@@ -94,6 +96,8 @@ def compare(
 ) -> Iterator[Difference]:
     """How each text under `folder`, and each one in `known`, stands against the index.
 
+    A folder that can't be listed and holds no text in `known` is `Skipped` under its own name.
+
     With `reread_all`, every text is read, and one in `known` counts as changed.
     """
     seen = set()
@@ -130,3 +134,7 @@ def compare(
         held_by = (why for part, why in reasons.items() if Path(name).is_relative_to(part))
         reason = next(held_by, None)
         yield Removed(name, skipped=reason)
+    # A folder with a text in the index is heard of through that text, named above.
+    for part, why in reasons.items():
+        if not any(Path(name).is_relative_to(part) for name in known):
+            yield Skipped(part.as_posix(), skipped=why or "can't be listed")
