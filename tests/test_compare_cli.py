@@ -295,3 +295,122 @@ def test_an_ignore_list_that_is_not_utf_8_is_an_error(
     captured = capsys.readouterr()
     assert captured.err == f"wordtally-compare: {path} is not UTF-8 text\n"
     assert captured.out == ""
+
+
+JSON_FIGURES = (
+    '{"old": {"path": "old.txt", "words": 9, "distinct": 6}, '
+    '"new": {"path": "new.txt", "words": 9, "distinct": 7}, '
+    '"shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625'
+)
+
+
+@pytest.fixture
+def in_folder_of_texts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "old.txt", OLD_TEXT)
+    write(tmp_path / "new.txt", NEW_TEXT)
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_json_is_one_object_on_one_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "json", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == JSON_FIGURES + "}\n"
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_json_has_the_lists_when_show_is_given(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "json", "--show", "2", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == JSON_FIGURES + (
+        ', "lists": {"only_in_old": [{"word": "cat", "count": 2}], '
+        '"only_in_new": [{"word": "dog", "count": 2}, {"word": "a", "count": 1}], '
+        '"changed_most": [{"word": "the", "old": 3, "new": 2}]}}\n'
+    )
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_a_json_list_with_nothing_in_it_is_empty(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "json", "--show", "2", "old.txt", "old.txt"]) == 0
+    assert capsys.readouterr().out.endswith(
+        '"lists": {"only_in_old": [], "only_in_new": [], "changed_most": []}}\n'
+    )
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_json_has_characters_outside_ascii_as_they_are(capsys: pytest.CaptureFixture[str]) -> None:
+    write(Path("brouillon-été.txt"), OLD_TEXT)
+    assert main(["--format", "json", "brouillon-été.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out.startswith('{"old": {"path": "brouillon-été.txt", ')
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_json_lists_hold_rates_with_rate(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "json", "--rate", "--show", "1", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == JSON_FIGURES + (
+        ', "lists": {"only_in_old": [{"word": "cat", "count": 222.2}], '
+        '"only_in_new": [{"word": "dog", "count": 222.2}], '
+        '"changed_most": [{"word": "the", "old": 333.3, "new": 222.2}]}}\n'
+    )
+
+
+CSV_OF_COUNTS = (
+    "word,old,new,change\n"
+    "a,0,1,1\n"
+    "cat,2,0,-2\n"
+    "dog,0,2,2\n"
+    "on,1,1,0\n"
+    "ran,1,1,0\n"
+    "sat,1,1,0\n"
+    "sofa,1,1,0\n"
+    "the,3,2,-1\n"
+)
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+@pytest.mark.parametrize("show", [[], ["--show", "1"]])
+def test_csv_has_every_word_of_either_text(
+    show: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--format", "csv", *show, "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == CSV_OF_COUNTS
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_csv_holds_rates_and_their_difference_with_rate(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "csv", "--rate", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == (
+        "word,old,new,change\n"
+        "a,0.0,111.1,111.1\n"
+        "cat,222.2,0.0,-222.2\n"
+        "dog,0.0,222.2,222.2\n"
+        "on,111.1,111.1,0.0\n"
+        "ran,111.1,111.1,0.0\n"
+        "sat,111.1,111.1,0.0\n"
+        "sofa,111.1,111.1,0.0\n"
+        "the,333.3,222.2,-111.1\n"
+    )
+
+
+def test_a_csv_change_in_rate_is_rounded_once_from_the_exact_difference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1 in 3 is 333.33 and 1 in 6 is 166.67: 166.67 apart, though 333.3 less 166.7 is 166.6.
+    old = write(tmp_path / "old.txt", "cat dog owl")
+    new = write(tmp_path / "new.txt", "cat dog dog dog owl owl")
+    assert main(["--format", "csv", "--rate", old, new]) == 0
+    assert "cat,333.3,166.7,-166.7\n" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_format_text_is_the_default(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--format", "text", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == SIX_LINES
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_an_unknown_format_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--format", "xml", "old.txt", "new.txt"])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert captured.out == ""

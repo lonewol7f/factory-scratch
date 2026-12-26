@@ -94,6 +94,38 @@ changed most:
   the 333.3 -> 222.2
 ```
 
+Add `--format json` or `--format csv` to print the comparison for a script or a spreadsheet. `--format text` is what the command prints without the option.
+
+JSON is one object on one line. It has a `lists` key only with `--show N`, and a list with nothing in it is `[]`:
+
+```bash
+uv run wordtally-compare --format json --show 1 old.txt new.txt
+```
+
+```json
+{"old": {"path": "old.txt", "words": 9, "distinct": 6}, "new": {"path": "new.txt", "words": 9, "distinct": 7}, "shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625, "lists": {"only_in_old": [{"word": "cat", "count": 2}], "only_in_new": [{"word": "dog", "count": 2}], "changed_most": [{"word": "the", "old": 3, "new": 2}]}}
+```
+
+CSV has every word of either text in alphabetical order, whether or not you give `--show`. `change` is the new count less the old one:
+
+```bash
+uv run wordtally-compare --format csv old.txt new.txt
+```
+
+```text
+word,old,new,change
+a,0,1,1
+cat,2,0,-2
+dog,0,2,2
+on,1,1,0
+ran,1,1,0
+sat,1,1,0
+sofa,1,1,0
+the,3,2,-1
+```
+
+With `--rate`, the JSON lists and the CSV columns hold rates. `change` is rounded from the exact difference, so it can be 0.1 off the difference of the two rounded rates beside it.
+
 Two options leave words out of both texts and of everything the command reports, rates included. Add `--min-length N` to leave out words shorter than N characters, and `--ignore FILE` to leave out the words listed in a file:
 
 ```bash

@@ -6,6 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 from wordtally.compare.comparison import compare
+from wordtally.compare.csv_format import as_csv
+from wordtally.compare.json_format import as_json
 from wordtally.compare.text_format import as_text
 from wordtally.reading.ignore_list import read_ignore_list
 from wordtally.reading.text import ReadingError, read_text
@@ -58,6 +60,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FILE",
         help="Leave out the words listed in FILE, one per line; # starts a comment line.",
     )
+    parser.add_argument(
+        "--format",
+        choices=["text", "json", "csv"],
+        default="text",
+        help="How to print the comparison (default: text).",
+    )
     args = parser.parse_args(argv)
     try:
         ignored = read_ignore_list(args.ignore) if args.ignore is not None else set()
@@ -67,7 +75,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{parser.prog}: {err}", file=sys.stderr)
         return 1
     comparison = compare(old, new, by_rate=args.rate)
-    print(as_text(comparison, args.show), end="")
+    if args.format == "json":
+        output = as_json(comparison, args.old, args.new, args.show)
+    elif args.format == "csv":
+        output = as_csv(comparison)
+    else:
+        output = as_text(comparison, args.show)
+    print(output, end="")
     return 0
 
 

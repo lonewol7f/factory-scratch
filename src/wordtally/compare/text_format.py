@@ -1,6 +1,7 @@
 """Writing a comparison as lines of text."""
 
-from wordtally.compare.comparison import Amount, Comparison, WordAmount
+from wordtally.compare.amount import shown
+from wordtally.compare.comparison import Comparison, WordAmount
 
 
 def as_text(comparison: Comparison, show: int | None = None) -> str:
@@ -15,26 +16,20 @@ def as_text(comparison: Comparison, show: int | None = None) -> str:
         f"overlap: {comparison.overlap:.3f}",
     ]
     if show is not None:
-        lists = comparison.lists
+        lists = comparison.lists.first(show)
         changed = [
-            f"{entry.word} {_shown(entry.old)} -> {_shown(entry.new)}"
-            for entry in lists.changed_most[:show]
+            f"{entry.word} {shown(entry.old)} -> {shown(entry.new)}" for entry in lists.changed_most
         ]
-        lines += _section("only in old", _alone(lists.only_in_old[:show]))
-        lines += _section("only in new", _alone(lists.only_in_new[:show]))
+        lines += _section("only in old", _alone(lists.only_in_old))
+        lines += _section("only in new", _alone(lists.only_in_new))
         lines += _section("changed most", changed)
     return "\n".join(lines) + "\n"
 
 
 def _alone(entries: list[WordAmount]) -> list[str]:
-    return [f"{_shown(entry.amount)} {entry.word}" for entry in entries]
+    return [f"{shown(entry.amount)} {entry.word}" for entry in entries]
 
 
 def _section(heading: str, entries: list[str]) -> list[str]:
     """A list under its heading, or `(none)` when it is empty."""
     return [f"{heading}:", *(f"  {entry}" for entry in entries or ["(none)"])]
-
-
-def _shown(amount: Amount) -> str:
-    """A count as it is, a rate to one decimal place."""
-    return str(amount) if isinstance(amount, int) else f"{float(round(amount, 1)):.1f}"
