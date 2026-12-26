@@ -40,7 +40,7 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 
 `wordtally-corpus` keeps an index of a folder of texts and answers from it. A text is a file whose name ends in `.txt` or `.md`, anywhere under the folder, except inside a folder whose name starts with `.`; links that lead out of the folder are not followed. The examples use a folder `notes` with two texts: `a.txt` holding `cat cat dog` and `b.txt` holding `dog bird`.
 
-`index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date. A link in the place of that folder, or of the `.gitignore` in it, is refused and not followed, wherever it leads; `notes` itself may be a link.
+`index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date. A link in the place of that folder, of the `.gitignore` in it or of a file of the index is refused and not followed, wherever it leads; `notes` itself may be a link. No command removes such a link, so delete it by hand.
 
 ```bash
 uv run wordtally-corpus index notes
@@ -62,7 +62,7 @@ The index remembers both, the ignore list as its words, so the file can go. A la
 uv run wordtally-corpus index --full notes
 ```
 
-It is also the way on from an index written by another version of the command, and from a damaged one, so there is never a need to delete `.wordtally` by hand.
+It is also the way on from an index written by another version of the command, and from a damaged one, so there is never a need to delete `.wordtally` by hand. A link in it is the exception: `--full` doesn't replace one.
 
 `status` says whether `index` has anything to do, and changes nothing:
 

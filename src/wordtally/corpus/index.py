@@ -15,6 +15,13 @@ from wordtally.tally import tally, words
 
 FORMAT_VERSION = 2
 
+# The index, the one a full build writes, and what SQLite may keep beside either.
+_INDEX_FILES = tuple(
+    f"{database}{suffix}"
+    for database in ("index.db", "index.db.new")
+    for suffix in ("", "-journal", "-wal", "-shm")
+)
+
 
 class OtherVersionError(Exception):
     """The index was written by another version of the command."""
@@ -30,6 +37,14 @@ def _unlinked(folder: Path, name: str) -> Path:
     if path.is_symlink():
         raise LinkError(name)
     return path
+
+
+def _home(folder: Path) -> Path:
+    """The `.wordtally` of `folder`. Raises LinkError when it or a file of the index is a link."""
+    home = _unlinked(folder, ".wordtally")
+    for name in _INDEX_FILES:
+        _unlinked(folder, f".wordtally/{name}")
+    return home
 
 
 @dataclass(frozen=True)
@@ -62,7 +77,7 @@ def update(
     A setting that is None stays as the index has it. With `full`, the index is thrown away
     first, so none is kept from it, and what state its file is in doesn't matter.
     """
-    home = _unlinked(folder, ".wordtally")
+    home = _home(folder)
     ignore_file = _unlinked(folder, ".wordtally/.gitignore")
     home.mkdir(exist_ok=True)
     _ignore_all(ignore_file)
@@ -195,7 +210,7 @@ def _connected(path: Path, mode: Literal["rw", "rwc"]) -> Iterator[tuple[sqlite3
 @contextmanager
 def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
     """The index of `folder`, open to be read, or None without an index."""
-    path = _unlinked(folder, ".wordtally") / "index.db"
+    path = _home(folder) / "index.db"
     if not path.is_file():
         yield None
         return
