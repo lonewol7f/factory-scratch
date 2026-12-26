@@ -206,7 +206,9 @@ def test_an_index_run_that_is_cut_off_leaves_the_index_as_it_was(
     assert run(capsys, "list", str(tmp_path)) == before
 
 
-@pytest.mark.parametrize("command", [["index"], ["list"], ["status"], ["search", "cat"]])
+@pytest.mark.parametrize(
+    "command", [["index"], ["list"], ["status"], ["search", "cat"], ["keywords"], ["alike", "a"]]
+)
 def test_a_folder_that_is_not_one_is_an_error(
     command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -233,7 +235,7 @@ def test_list_without_an_index_is_an_error_and_creates_nothing(
     assert sorted(tmp_path.rglob("*")) == before
 
 
-@pytest.mark.parametrize("command", [["status"], ["search", "cat"]])
+@pytest.mark.parametrize("command", [["status"], ["search", "cat"], ["keywords"], ["alike", "a"]])
 def test_status_and_search_without_an_index_are_errors(
     command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -752,3 +754,157 @@ def test_search_counts_a_word_given_twice_once(
     assert run(capsys, "search", folder, "cat", "CAT") == "a.txt: 2 cat\n"
     out = run(capsys, "search", "--json", folder, "cat", "CAT")
     assert json.loads(out)["words"] == ["cat"]
+
+
+def test_keywords_prints_the_words_that_set_each_text_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "keywords", str(tmp_path)) == "a.txt: cat, dog\nb.txt: bird, dog\n"
+
+
+def test_the_installed_command_shows_the_weights_of_the_keywords(tmp_path: Path) -> None:
+    write(tmp_path / "notes", NOTES)
+    installed(tmp_path, "index", "notes")
+    result = installed(tmp_path, "keywords", "--weights", "notes")
+    assert result.stdout == (
+        "a.txt: cat (0.9370), dog (0.3333)\nb.txt: bird (0.7027), dog (0.5000)\n"
+    )
+    assert result.returncode == 0
+
+
+def test_keywords_of_a_named_text_are_those_it_has_among_all(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    out = run(capsys, "keywords", "--weights", str(tmp_path), "a.txt")
+    assert out == "a.txt: cat (0.9370), dog (0.3333)\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "line"),
+    [([], "a.txt: a, b, c, d, e\n"), (["--top", "1"], "a.txt: a\n")],
+)
+def test_keywords_shows_five_words_or_as_many_as_top_says(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str], line: str
+) -> None:
+    write(tmp_path, {"a.txt": "g f e d c b a"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "keywords", *options, str(tmp_path)) == line
+
+
+def test_keywords_of_a_text_without_a_word_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "...", "b.txt": "dog"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "keywords", str(tmp_path)) == "a.txt: (no words)\nb.txt: dog\n"
+
+
+def test_keywords_of_a_corpus_with_no_text_prints_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "keywords", str(tmp_path)) == ""
+
+
+def test_keywords_json_prints_one_object_on_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES | {"c.md": ""})
+    run(capsys, "index", str(tmp_path))
+    out = run(capsys, "keywords", "--json", str(tmp_path))
+    assert out.count("\n") == 1
+    # With a third text, `cat` and `bird` are each in one of three.
+    assert json.loads(out) == {
+        "texts": [
+            {
+                "name": "a.txt",
+                "keywords": [{"word": "cat", "weight": 1.1288}, {"word": "dog", "weight": 0.4292}],
+            },
+            {
+                "name": "b.txt",
+                "keywords": [{"word": "bird", "weight": 0.8466}, {"word": "dog", "weight": 0.6438}],
+            },
+            {"name": "c.md", "keywords": []},
+        ]
+    }
+
+
+def test_alike_lists_the_other_texts_by_their_overlap(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "alike", str(tmp_path), "a.txt") == "0.333 b.txt\n"
+
+
+@pytest.mark.parametrize(("options", "lines"), [([], 5), (["--top", "1"], 1)])
+def test_alike_lists_five_texts_or_as_many_as_top_says(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str], lines: int
+) -> None:
+    write(tmp_path, {f"{letter}.txt": "fig" for letter in "abcdefg"})
+    run(capsys, "index", str(tmp_path))
+    expected = [f"1.000 {letter}.txt\n" for letter in "bcdef"][:lines]
+    assert run(capsys, "alike", *options, str(tmp_path), "a.txt") == "".join(expected)
+
+
+def test_alike_in_a_corpus_of_one_text_says_there_is_no_other(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "fig"})
+    run(capsys, "index", str(tmp_path))
+    assert run(capsys, "alike", str(tmp_path), "a.txt") == "no other text\n"
+
+
+@pytest.mark.parametrize(
+    ("texts", "others"),
+    [(NOTES, [{"name": "b.txt", "overlap": 0.333}]), ({"a.txt": "fig"}, [])],
+)
+def test_alike_json_prints_one_object_on_one_line(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    texts: dict[str, str],
+    others: list[dict[str, object]],
+) -> None:
+    write(tmp_path, texts)
+    run(capsys, "index", str(tmp_path))
+    out = run(capsys, "alike", "--json", str(tmp_path), "a.txt")
+    assert out.count("\n") == 1
+    assert json.loads(out) == {"name": "a.txt", "alike": others}
+
+
+def test_keywords_and_alike_leave_out_the_words_the_index_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"a.txt": "ox ox bear heron", "b.txt": "ox bear crane"})
+    ignored = ignore_file(tmp_path, "bear")
+    run(capsys, "index", "--min-length", "4", "--ignore", ignored, str(tmp_path))
+    assert run(capsys, "keywords", str(tmp_path)) == "a.txt: heron\nb.txt: crane\n"
+    assert run(capsys, "alike", str(tmp_path), "a.txt") == "0.000 b.txt\n"
+
+
+@pytest.mark.parametrize("command", [["keywords"], ["alike", "a.txt"]])
+def test_a_top_under_1_is_a_usage_error(
+    command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    with pytest.raises(SystemExit) as stopped:
+        main([command[0], "--top", "0", str(tmp_path), *command[1:]])
+    assert stopped.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("command", ["keywords", "alike"])
+def test_a_name_the_index_does_not_have_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    assert main([command, str(tmp_path), "c.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "wordtally-corpus: no text named c.txt in the index\n"

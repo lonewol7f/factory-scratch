@@ -140,6 +140,31 @@ uv run wordtally-corpus search --json notes dog
 {"words": ["dog"], "texts": [{"name": "a.txt", "counts": {"dog": 1}}, {"name": "b.txt", "counts": {"dog": 1}}]}
 ```
 
+`keywords` prints, for each text, the words that set it apart from the rest of the corpus:
+
+```bash
+uv run wordtally-corpus keywords --weights notes
+```
+
+```text
+a.txt: cat (0.9370), dog (0.3333)
+b.txt: bird (0.7027), dog (0.5000)
+```
+
+A word's weight in a text is `(its count in the text / the words of the text) * (ln((1 + texts) / (1 + texts that have the word)) + 1)`, where `texts` is the number of texts in the corpus. The highest weight comes first, ties in alphabetical order. A name after the folder, as in `keywords notes a.txt`, answers for that text only. `--top K` says how many words, K at least 1; without it, 5. Without `--weights` the words are shown alone, and a text without a word shows `(no words)`. `--json` prints the answer as one JSON object, always with the weights.
+
+`alike` lists the other texts by their overlap with the one named: the distinct words the two share, divided by the distinct words in either.
+
+```bash
+uv run wordtally-corpus alike notes a.txt
+```
+
+```text
+0.333 b.txt
+```
+
+The most alike come first, ties in order of name. `--top N` says how many texts, N at least 1; without it, 5. With no other text it prints `no other text`. `--json` prints the answer as one JSON object.
+
 ## Develop
 
 ```bash

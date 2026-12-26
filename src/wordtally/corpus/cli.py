@@ -47,6 +47,30 @@ def _search_json(words: list[str], matches: list[questions.Found]) -> str:
     return json.dumps({"words": words, "texts": held}, ensure_ascii=False)
 
 
+def _keywords(text: questions.TextKeywords, weights: bool) -> str:
+    """The line for `text`, its name and keywords, with `weights` each with its weight."""
+    shown = [
+        f"{keyword.word} ({keyword.weight:.4f})" if weights else keyword.word
+        for keyword in text.keywords
+    ]
+    return f"{text.name}: {', '.join(shown) or '(no words)'}"
+
+
+def _keywords_json(weighed: list[questions.TextKeywords]) -> str:
+    """The keywords of each text as one JSON object, the weights rounded."""
+    held = [asdict(text) for text in weighed]
+    for text in held:
+        for keyword in text["keywords"]:
+            keyword["weight"] = round(keyword["weight"], 4)
+    return json.dumps({"texts": held}, ensure_ascii=False)
+
+
+def _alike_json(name: str, others: list[questions.Overlap]) -> str:
+    """The texts alike to `name` as one JSON object, the overlaps rounded."""
+    held = [{"name": other.name, "overlap": round(other.overlap, 3)} for other in others]
+    return json.dumps({"name": name, "alike": held}, ensure_ascii=False)
+
+
 def _what_changed(counts: Counter[texts.Kind]) -> str:
     """How many texts are new, changed and removed, as `index` and `status` say it."""
     return f"{counts['new']} new, {counts['changed']} changed, {counts['removed']} removed"
@@ -126,6 +150,25 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="Show up to N lines of each text that have one of the words.",
     )
+    keywords_parser = commands.add_parser(
+        "keywords", help="Show the words that set each text apart."
+    )
+    keywords_parser.add_argument("folder")
+    keywords_parser.add_argument("name", nargs="?", help="Show them for this text only.")
+    keywords_parser.add_argument(
+        "--weights", action="store_true", help="Show the weight of each word."
+    )
+    keywords_parser.add_argument("--json", action="store_true", help="Print one JSON object.")
+    keywords_parser.add_argument(
+        "--top", type=_positive_int, default=5, metavar="K", help="Show K words; without it, 5."
+    )
+    alike_parser = commands.add_parser("alike", help="List the texts that are like one text.")
+    alike_parser.add_argument("folder")
+    alike_parser.add_argument("name")
+    alike_parser.add_argument("--json", action="store_true", help="Print one JSON object.")
+    alike_parser.add_argument(
+        "--top", type=_positive_int, default=5, metavar="N", help="List N texts; without it, 5."
+    )
     args = parser.parse_args(argv)
     # Asked of the argument as given: `Path("")` would be the current folder.
     if not os.path.isdir(args.folder):
@@ -180,6 +223,25 @@ def _answer(args: argparse.Namespace, folder: Path) -> int:
         else:
             print("\n".join(map(_found, matches)) or "no text found")
         return 0 if matches else 1
+    if args.command in ("keywords", "alike"):
+        if args.name is not None and args.name not in tallies:
+            return _fail(f"no text named {args.name} in the index")
+    if args.command == "keywords":
+        weighed = questions.keywords(tallies, args.name, args.top)
+        if args.json:
+            print(_keywords_json(weighed))
+        else:
+            for text in weighed:
+                print(_keywords(text, args.weights))
+        return 0
+    if args.command == "alike":
+        others = questions.alike(tallies, args.name, args.top)
+        if args.json:
+            print(_alike_json(args.name, others))
+        else:
+            shown = [f"{other.overlap:.3f} {other.name}" for other in others]
+            print("\n".join(shown) or "no other text")
+        return 0
     listing = questions.listing(tallies, args.sort)
     print(json.dumps(asdict(listing), ensure_ascii=False) if args.json else _table(listing))
     return 0

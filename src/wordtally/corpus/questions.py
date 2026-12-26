@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import islice
+from math import log
 from typing import Literal
 
 from wordtally.tally import words as words_of
@@ -50,6 +51,64 @@ class Found:
     counts: dict[str, int]
     # None when no lines were asked for.
     lines: list[Line] | None = None
+
+
+@dataclass(frozen=True)
+class Keyword:
+    """A word of a text and its weight there, unrounded."""
+
+    word: str
+    weight: float
+
+
+@dataclass(frozen=True)
+class TextKeywords:
+    """The keywords of one text, the highest weight first."""
+
+    name: str
+    keywords: list[Keyword]
+
+
+def keywords(
+    tallies: dict[str, Counter[str]], name: str | None = None, top: int = 5
+) -> list[TextKeywords]:
+    """The `top` keywords of each text, in order of name, or of the one called `name`.
+
+    A word weighs more the more of its text it is, and the fewer texts of the corpus have it.
+    """
+    having = Counter(word for counts in tallies.values() for word in counts)
+    found = []
+    for text_name in sorted(tallies) if name is None else [name]:
+        counts = tallies[text_name]
+        total = sum(counts.values())
+        weighed = [
+            Keyword(word, count / total * (log((1 + len(tallies)) / (1 + having[word])) + 1))
+            for word, count in counts.items()
+        ]
+        weighed.sort(key=lambda keyword: (-keyword.weight, keyword.word))
+        found.append(TextKeywords(text_name, weighed[:top]))
+    return found
+
+
+@dataclass(frozen=True)
+class Overlap:
+    """Another text, and the share of the distinct words of either that both have, unrounded."""
+
+    name: str
+    overlap: float
+
+
+def alike(tallies: dict[str, Counter[str]], name: str, top: int = 5) -> list[Overlap]:
+    """The `top` texts most alike to `name`, the most alike first, ties in order of name."""
+    own = tallies[name].keys()
+    others = [
+        # Two texts without a word have no word in either to divide by.
+        Overlap(other, len(own & counts.keys()) / max(1, len(own | counts.keys())))
+        for other, counts in tallies.items()
+        if other != name
+    ]
+    others.sort(key=lambda found: (-found.overlap, found.name))
+    return others[:top]
 
 
 def _lines_with(lines: list[str], words: list[str], most: int) -> list[Line]:
