@@ -467,3 +467,92 @@ def test_rate_orders_the_words_one_text_has_alone() -> None:
     lists = compare(tally("ant bee bee cow"), tally("cow"), show=9, rate=True).lists
     assert lists is not None
     assert lists.only_in_old == (Entry("bee", 500.0), Entry("ant", 250.0))
+
+
+def ignoring(folder: Path, content: str, encoding: str = "utf-8") -> tuple[str, str]:
+    """The options that leave out the words of an ignore file holding `content`."""
+    path = folder / "ignore.txt"
+    path.write_text(content, encoding=encoding)
+    return "--ignore", str(path)
+
+
+def test_ignore_leaves_out_the_first_word_of_a_file_with_a_byte_order_mark(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ignoring(tmp_path, "the\nran\n", encoding="utf-8-sig")
+    assert run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, *options) == (
+        "old: 5 words, 4 distinct\n"
+        "new: 6 words, 5 distinct\n"
+        "shared: 3 distinct\n"
+        "only in old: 1 distinct\n"
+        "only in new: 2 distinct\n"
+        "overlap: 0.500\n"
+    )
+    out = run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, *options, "--format", "csv")
+    assert not [line for line in out.splitlines() if line.startswith(("the,", "ran,"))]
+
+
+@pytest.mark.parametrize("listed", ["caf\u00e9", "CAF\u00c9"])
+def test_ignore_leaves_out_what_a_listed_accented_word_is_counted_as(
+    listed: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ignoring(tmp_path, listed + "\n")
+    texts = ("The caf\u00e9 ran.", "A caf\u00e9 sat.")
+    assert run(tmp_path, capsys, *texts, *options, "--format", "csv") == (
+        "word,old,new,change\na,0,1,1\nran,1,0,-1\nsat,0,1,1\nthe,1,0,-1\n"
+    )
+
+
+def test_ignore_leaves_out_what_a_listed_word_with_a_curly_apostrophe_is_counted_as(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ignoring(tmp_path, "don\u2019t\n")
+    texts = ("I don\u2019t run.", "You don\u2019t run.")
+    assert run(tmp_path, capsys, *texts, *options, "--format", "csv") == (
+        "word,old,new,change\ni,1,0,-1\nrun,1,1,0\nyou,0,1,1\n"
+    )
+
+
+def test_ignore_leaves_out_every_listed_word_of_a_file_with_a_byte_order_mark(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ignoring(tmp_path, "caf\u00e9\ndon\u2019t\n", encoding="utf-8-sig")
+    text = "caf\u00e9 don\u2019t go"
+    assert run(tmp_path, capsys, text, text, *options, "--show", "9") == (
+        "old: 1 words, 1 distinct\n"
+        "new: 1 words, 1 distinct\n"
+        "shared: 1 distinct\n"
+        "only in old: 0 distinct\n"
+        "only in new: 0 distinct\n"
+        "overlap: 1.000\n"
+        "only in old:\n  (none)\nonly in new:\n  (none)\nchanged most:\n  (none)\n"
+    )
+    out = run(tmp_path, capsys, text, text, *options, "--format", "csv")
+    assert out == "word,old,new,change\ngo,1,1,0\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "encoding"), [("# sofa\n", "utf-8-sig"), ("  # sofa\n", "utf-8")]
+)
+def test_ignore_takes_no_words_from_a_comment_line(
+    content: str, encoding: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ignoring(tmp_path, content, encoding=encoding)
+    out = run(tmp_path, capsys, OLD_TEXT, NEW_TEXT, *options, "--format", "csv")
+    assert "sofa,1,1,0" in out.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("listed", "text", "kept"),
+    [("don't", "don't don", "don,1,1,0"), ("The", "the cat", "cat,1,1,0")],
+)
+def test_ignore_leaves_out_a_listed_word_and_no_other(
+    listed: str,
+    text: str,
+    kept: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    options = ignoring(tmp_path, listed + "\n")
+    out = run(tmp_path, capsys, text, text, *options, "--format", "csv")
+    assert out == f"word,old,new,change\n{kept}\n"
