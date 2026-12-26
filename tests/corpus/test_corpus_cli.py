@@ -3,8 +3,8 @@ import os
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, suppress
 from pathlib import Path
 
 import pytest
@@ -1041,15 +1041,32 @@ main(["index", "."])
     assert subprocess.run([sys.executable, "-c", script], cwd=folder, check=False).returncode == 9
 
 
+def leave_half_written(database: Path) -> None:
+    """Die in the middle of a SQLite transaction on the index at `database`, as an earlier build
+    of the command could: part of the change is in the file, and its journal is beside it.
+    """
+    # A cache of one page, so the change is written into the file before it is committed.
+    script = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("PRAGMA cache_size = 1")
+db.execute("BEGIN")
+db.execute("UPDATE texts SET lines = ?", ("word " * 100_000,))
+os._exit(9)
+"""
+    command = [sys.executable, "-c", script, str(database)]
+    before = database.read_bytes()
+    assert subprocess.run(command, check=False).returncode == 9
+    assert database.read_bytes() != before
+    assert database.with_name(f"{database.name}-journal").is_file()
+
+
 def test_full_takes_nothing_from_the_journal_of_a_cut_off_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write(tmp_path, NOTES)
     run(capsys, "index", str(tmp_path))
-    # More than SQLite holds in memory, so the run has written into the file when it dies.
-    write(tmp_path, {"a.txt": "word\n" * 1_000_000, "b.txt": "changed"})
-    kill_an_index_run_at("b.txt", tmp_path)
-    assert (tmp_path / ".wordtally" / "index.db-journal").is_file()
+    leave_half_written(tmp_path / ".wordtally" / "index.db")
     (tmp_path / "a.txt").unlink()
     (tmp_path / "b.txt").unlink()
     write(tmp_path, {"c.txt": "fish"})
@@ -1900,3 +1917,307 @@ def test_a_name_without_the_accent_is_not_that_of_a_text_with_it(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == "wordtally-corpus: no text named cafe.txt in the index\n"
+
+
+def run_with_a_link_put_in(
+    root: Path, at: int, command: list[str], link: str, target: Path, make: str = "symlink"
+) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """Run `command` on the folder `notes` in `root`, in a process that puts a link to `target`
+    in the place of `link` in `.wordtally` just before the `at`-th file operation Python reports.
+
+    `make` names the function of `os` that makes the link. The second value says whether the run
+    got as far as that operation.
+    """
+    script = f"""
+import os, sys
+from wordtally.corpus.cli import main
+
+seen = 0
+busy = False
+
+def hook(event, args):
+    global seen, busy
+    if busy or not (event in ("open", "sqlite3.connect") or event.startswith("os.")):
+        return
+    seen += 1
+    if seen == {at}:
+        busy = True
+        place = os.path.join("notes", ".wordtally", {link!r})
+        if os.path.lexists(place):
+            os.unlink(place)
+        os.{make}({str(target)!r}, place)
+        open("put", "w").close()
+        busy = False
+
+sys.addaudithook(hook)
+sys.exit(main([*{command!r}, "notes"]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, encoding="utf-8", check=False
+    )
+    return result, (root / "put").exists()
+
+
+def put_at_every_operation(
+    tmp_path: Path,
+    command: list[str],
+    link: str,
+    prepare: Callable[[Path], Path],
+    make: str = "symlink",
+) -> Iterator[tuple[subprocess.CompletedProcess[str], Path, bytes | None]]:
+    """`run_with_a_link_put_in` for every file operation of `command` in turn.
+
+    `prepare` makes the folder `notes` in the empty folder it is given, and says what the link
+    is to lead to. Each time: the run, that path, and the bytes it had, None for no file.
+    """
+    for at in range(1, 100):
+        root = tmp_path / str(at)
+        target = prepare(root)
+        before = target.read_bytes() if target.exists() else None
+        result, put = run_with_a_link_put_in(root, at, command, link, target, make)
+        yield result, target, before
+        if not put:
+            assert at > 1, "no link was put in place"
+            return
+    raise AssertionError("no run ended before its operation")
+
+
+def test_index_writes_into_no_file_a_link_at_the_index_leads_to(tmp_path: Path) -> None:
+    hard = write(tmp_path / "hard", {"notes/a.txt": "cat", "victim": ""})
+    (hard / "notes" / ".wordtally").mkdir()
+    (hard / "notes" / ".wordtally" / "index.db").hardlink_to(hard / "victim")
+    main(["index", str(hard / "notes")])
+    assert (hard / "victim").read_bytes() == b""
+
+    # A link put there after the check: tried before each file operation in turn.
+    def not_yet_indexed(root: Path) -> Path:
+        write(root, {"notes/a.txt": "cat", "victim": ""})
+        (root / "notes" / ".wordtally").mkdir()
+        return root / "victim"
+
+    for _, victim, _ in put_at_every_operation(tmp_path, ["index"], "index.db", not_yet_indexed):
+        assert victim.read_bytes() == b"", f"put before operation {victim.parent.name}"
+
+
+ALL_NEW = "indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged\n"
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+def test_index_copies_nothing_from_a_database_that_is_no_index(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str]
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    theirs = tmp_path / "theirs"
+    another_program_s_database(theirs)
+    before = theirs.read_bytes()
+    index_file = folder / ".wordtally" / "index.db"
+    index_file.parent.mkdir()
+    index_file.hardlink_to(theirs)
+    assert run(capsys, "index", *options, str(folder)) == ALL_NEW
+    assert theirs.read_bytes() == before
+    assert b"keep me" not in index_file.read_bytes()
+
+
+def test_index_on_an_empty_index_file_counts_every_text_as_new(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES | {".wordtally/index.db": ""})
+    assert run(capsys, "index", str(tmp_path)) == ALL_NEW
+
+
+@pytest.mark.parametrize("command", [["list"], ["index", "--full"]])
+def test_a_journal_is_not_played_back_into_the_file_a_hard_linked_index_leads_to(
+    tmp_path: Path, command: list[str]
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    main(["index", str(folder)])
+    index_file = folder / ".wordtally" / "index.db"
+    theirs = tmp_path / "theirs"
+    theirs.write_bytes(index_file.read_bytes())
+    leave_half_written(theirs)
+    half_written = theirs.read_bytes()
+    index_file.unlink()
+    index_file.hardlink_to(theirs)
+    theirs.with_name("theirs-journal").rename(index_file.with_name("index.db-journal"))
+    # What `list` says of an index left half written is not decided.
+    with suppress(sqlite3.DatabaseError):
+        code = main([*command, str(folder)])
+        assert command == ["list"] or code == 0
+    assert theirs.read_bytes() == half_written
+
+
+def empty_file(path: Path) -> None:
+    path.write_bytes(b"")
+
+
+def out_of_date(make_target: Callable[[Path], None]) -> Callable[[Path], Path]:
+    """What prepares for `put_at_every_operation` a folder whose index is out of date and has
+    files of an earlier run beside it, and a target made by `make_target`.
+    """
+
+    def prepare(root: Path) -> Path:
+        folder = write(root / "notes", NOTES)
+        main(["index", str(folder)])
+        left = {".gitignore": "x", "index.db-journal": "left", "index.db.new": "left"}
+        write(folder / ".wordtally", left)
+        write(folder, {"a.txt": "fish"})
+        make_target(root / "target")
+        return root / "target"
+
+    return prepare
+
+
+@pytest.mark.parametrize("make_target", [nothing, empty_file, another_program_s_database])
+@pytest.mark.parametrize("link", ["index.db", "index.db.new", "index.db-journal", ".gitignore"])
+@pytest.mark.parametrize("command", [["index"], ["index", "--full"]])
+def test_a_link_put_there_while_index_runs_is_not_followed(
+    tmp_path: Path, command: list[str], link: str, make_target: Callable[[Path], None]
+) -> None:
+    refused = f"wordtally-corpus: notes/.wordtally/{link} is a link and is not followed\n"
+    runs = put_at_every_operation(tmp_path, command, link, out_of_date(make_target))
+    for result, target, before in runs:
+        assert (target.read_bytes() if target.exists() else None) == before
+        if result.returncode != 0:
+            assert (result.returncode, result.stdout, result.stderr) == (1, "", refused)
+
+
+@pytest.mark.parametrize("make_target", [empty_file, another_program_s_database])
+@pytest.mark.parametrize("link", ["index.db", "index.db.new"])
+@pytest.mark.parametrize("command", [["index"], ["index", "--full"]])
+def test_a_hard_link_put_there_while_index_runs_is_not_written_through(
+    tmp_path: Path, command: list[str], link: str, make_target: Callable[[Path], None]
+) -> None:
+    runs = put_at_every_operation(tmp_path, command, link, out_of_date(make_target), make="link")
+    for _, target, before in runs:
+        assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+def test_index_leaves_only_its_two_files_in_the_index_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    home = tmp_path / ".wordtally"
+    left = ["index.db-journal", "index.db.new", "index.db.new-journal"]
+    write(home, dict.fromkeys(left, "left"))
+    run(capsys, "index", *options, str(tmp_path))
+    assert sorted(path.name for path in home.iterdir()) == [".gitignore", "index.db"]
+
+
+def test_index_keeps_the_permissions_the_index_was_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    index_file = tmp_path / ".wordtally" / "index.db"
+    index_file.chmod(0o600)
+    write(tmp_path, {"a.txt": "fish"})
+    assert "1 changed" in run(capsys, "index", str(tmp_path))
+    assert index_file.stat().st_mode & 0o777 == 0o600
+
+
+def test_list_does_not_wait_on_a_pipe_in_the_place_of_the_index(tmp_path: Path) -> None:
+    write(tmp_path / "notes", NOTES)
+    (tmp_path / "notes" / ".wordtally").mkdir()
+    os.mkfifo(tmp_path / "notes" / ".wordtally" / "index.db")
+    command = Path(sys.executable).parent / "wordtally-corpus"
+    result = subprocess.run(
+        [command, "list", "notes"],
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        timeout=10,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1,
+        "",
+        "wordtally-corpus: no index in notes; run: wordtally-corpus index notes\n",
+    )
+
+
+def test_a_database_that_keeps_a_write_ahead_log_is_no_index_either(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    theirs = tmp_path / "theirs"
+    another_program_s_database(theirs)
+    with closing(sqlite3.connect(theirs)) as db:
+        db.execute("PRAGMA journal_mode = WAL")
+    before = theirs.read_bytes()
+    (folder / ".wordtally").mkdir()
+    (folder / ".wordtally" / "index.db").hardlink_to(theirs)
+    assert main(["list", str(folder)]) == 1
+    assert "no index in" in capsys.readouterr().err
+    assert run(capsys, "index", str(folder)) == ALL_NEW
+    assert theirs.read_bytes() == before
+
+
+def test_index_full_leaves_a_text_file_a_hard_linked_index_leads_to(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = write(tmp_path / "notes", NOTES)
+    plain_text(tmp_path / "theirs")
+    (folder / ".wordtally").mkdir()
+    (folder / ".wordtally" / "index.db").hardlink_to(tmp_path / "theirs")
+    assert run(capsys, "index", "--full", str(folder)) == ALL_NEW
+    assert (tmp_path / "theirs").read_bytes() == b"keep me\n"
+
+
+def test_a_copy_made_with_hard_links_is_read_and_then_given_an_index_of_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copied = write(tmp_path / "copy", NOTES)
+    run(capsys, "index", str(copied))
+    listed = run(capsys, "list", str(copied))
+    theirs = copied / ".wordtally" / "index.db"
+    before = theirs.read_bytes()
+    folder = write(tmp_path / "notes", NOTES)
+    # The times of the texts are those of the copy's, as in a copy of a folder.
+    for name in NOTES:
+        os.utime(folder / name, ns=(0, (copied / name).stat().st_mtime_ns))
+    (folder / ".wordtally").mkdir()
+    (folder / ".wordtally" / "index.db").hardlink_to(theirs)
+    assert run(capsys, "list", str(folder)) == listed
+    write(folder, {"c.txt": "fish"})
+    assert run(capsys, "index", str(folder)) == (
+        "indexed 3 texts: 1 new, 0 changed, 0 removed, 2 unchanged\n"
+    )
+    assert "c.txt" in run(capsys, "list", str(folder))
+    assert theirs.read_bytes() == before
+
+
+def test_list_answers_for_its_own_folder_when_a_link_is_put_at_the_index(tmp_path: Path) -> None:
+    other = write(tmp_path / "other", {"theirs.txt": "secret"})
+    main(["index", str(other)])
+    before = held(other / ".wordtally")
+
+    def indexed(root: Path) -> Path:
+        main(["index", str(write(root / "notes", NOTES))])
+        return other / ".wordtally" / "index.db"
+
+    for result, _, _ in put_at_every_operation(tmp_path, ["list"], "index.db", indexed):
+        assert "theirs.txt" not in result.stdout
+        if result.returncode != 0:
+            assert (result.returncode, result.stdout, result.stderr) == (
+                1,
+                "",
+                "wordtally-corpus: notes/.wordtally/index.db is a link and is not followed\n",
+            )
+        assert held(other / ".wordtally") == before
+
+
+def test_an_index_run_killed_while_it_reads_has_not_touched_the_index(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, NOTES)
+    run(capsys, "index", str(tmp_path))
+    listed = run(capsys, "list", str(tmp_path))
+    index_file = tmp_path / ".wordtally" / "index.db"
+    before = index_file.read_bytes()
+    write(tmp_path, {"a.txt": "word\n" * 1_000_000, "b.txt": "changed"})
+    kill_an_index_run_at("b.txt", tmp_path)
+    assert index_file.read_bytes() == before
+    assert not index_file.with_name("index.db-journal").exists()
+    assert run(capsys, "list", str(tmp_path)) == listed

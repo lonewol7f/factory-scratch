@@ -3,19 +3,19 @@
 import json
 import os
 import sqlite3
+import stat
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from wordtally.corpus import texts
 from wordtally.tally import tally, words
 
 FORMAT_VERSION = 2
 
-# The index, the one a full build writes, and what SQLite may keep beside either.
+# The index, the new one before it takes its place, and what SQLite may keep beside either.
 _INDEX_FILES = tuple(
     f"{database}{suffix}"
     for database in ("index.db", "index.db.new")
@@ -78,78 +78,146 @@ def update(
     first, so none is kept from it, and what state its file is in doesn't matter.
     """
     home = _home(folder)
-    ignore_file = _unlinked(folder, ".wordtally/.gitignore")
+    _unlinked(folder, ".wordtally/.gitignore")
     home.mkdir(exist_ok=True)
-    _ignore_all(ignore_file)
-    path = home / "index.db"
-    if not full:
-        return _write(path, folder, min_length, ignore)
-    # Built beside the old index, which answers until the new one is whole.
-    built = home / "index.db.new"
-    built.unlink(missing_ok=True)
-    try:
-        done = _write(built, folder, min_length, ignore)
-        _replace(path, built)
-    finally:
-        built.unlink(missing_ok=True)
+    _ignore_all(folder)
+    old = None if full else _read(folder, ".wordtally/index.db")
+    content, mode = old or (b"", None)
+    with _connected(content) as (db, _):
+        done = _write(db, folder, min_length, ignore)
+        _put(folder, db.serialize(), mode)
     return done
 
 
-def _ignore_all(path: Path) -> None:
-    """Have the file at `path` ignore everything, without writing into one already there."""
-    everything = b"*\n"
-    with suppress(FileNotFoundError):
-        if path.read_bytes() == everything:
+@contextmanager
+def _connected(content: bytes) -> Iterator[tuple[sqlite3.Connection, int]]:
+    """The one place an index is opened: a database in memory holding what the index with the
+    bytes `content` holds, and the version that wrote it. It holds nothing, and the version is 0,
+    when those are no index. SQLite is given no path.
+
+    Raises OtherVersionError for an index of another version.
+    """
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+        # An empty file can't be deserialized, and holds nothing anyway.
+        if content:
+            # Bytes 18 and 19 say how the file is journaled. A database in memory can't be read
+            # with a write-ahead log, which 2 stands for, so it is told there is none.
+            if content[18:20] == b"\x02\x02":
+                content = content[:18] + b"\x01\x01" + content[20:]
+            db.deserialize(content)
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, FORMAT_VERSION):
+            raise OtherVersionError
+        if version or not content:
+            yield db, version
             return
-        path.unlink()
-    # `x` makes a new file only, so a link put there since is not followed.
-    with path.open("xb") as file:
+    # No version: no index, such as another program's database. Nothing of it is taken over.
+    with _connected(b"") as empty:
+        yield empty
+
+
+def _read(folder: Path, name: str) -> tuple[bytes, int] | None:
+    """The bytes and the permissions of the file `name` of the index of `folder`, or None without
+    one. Raises LinkError when it is a link.
+    """
+    try:
+        # Without waiting: opening a pipe would last until somebody writes to it.
+        opened = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        # A link can't be opened this way, and neither can a socket, which is no file.
+        if stat.S_ISREG(_unlinked(folder, name).lstat().st_mode):
+            raise
+        return None
+    try:
+        info = os.fstat(opened)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        with open(opened, "rb", closefd=False) as file:
+            return file.read(), info.st_mode & 0o777
+    finally:
+        os.close(opened)
+
+
+def _put(folder: Path, content: bytes, mode: int | None) -> None:
+    """Put a new file holding `content` in the place of the index of `folder`, with the
+    permissions `mode`, or with those of any new file for None.
+    """
+    # Never written into: a new file takes its name, whatever that name led to.
+    built = folder / ".wordtally" / "index.db.new"
+    made = _create(folder, ".wordtally/index.db.new", 0o644 if mode is None else mode)
+    try:
+        with open(made, "wb") as file:
+            if mode is not None:
+                # What the umask took from it at its making.
+                os.fchmod(made, mode)
+            file.write(content)
+            file.flush()
+            os.fsync(made)
+        # A journal an earlier build left, of the old index or of one it was building.
+        for journal in ("index.db-journal", "index.db.new-journal"):
+            _unlinked(folder, f".wordtally/{journal}").unlink(missing_ok=True)
+        os.replace(built, folder / ".wordtally" / "index.db")
+    except BaseException:
+        built.unlink(missing_ok=True)
+        raise
+
+
+def _create(folder: Path, name: str, mode: int) -> int:
+    """Make `name` of the index of `folder` as a new file, open to be written. An ordinary file
+    there is deleted first, never written into.
+
+    Raises LinkError when a link is there, which making a new file never follows.
+    """
+    _unlinked(folder, name).unlink(missing_ok=True)
+    try:
+        return os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    except FileExistsError:
+        _unlinked(folder, name)
+        raise
+
+
+def _ignore_all(folder: Path) -> None:
+    """Have the .gitignore of the index of `folder` ignore everything, without writing into one
+    already there.
+    """
+    name, everything = ".wordtally/.gitignore", b"*\n"
+    held = _read(folder, name)
+    if held and held[0] == everything:
+        return
+    with open(_create(folder, name, 0o666), "wb") as file:
         file.write(everything)
 
 
-def _replace(path: Path, built: Path) -> None:
-    """Put the index at `built` where the one at `path` is, with nothing of that one left."""
-    # SQLite would play the journal of a cut-off run back into the new file. Reading the old
-    # index rolls it back first, so that one is whole if this run dies before the move. A file
-    # that is damaged can't be read, and has nothing to keep.
-    with suppress(sqlite3.DatabaseError, OtherVersionError), _connected(path, "rw"):
-        pass
-    path.with_name(f"{path.name}-journal").unlink(missing_ok=True)
-    os.replace(built, path)
-
-
 def _write(
-    path: Path, folder: Path, min_length: int | None, ignore: frozenset[str] | None
+    db: sqlite3.Connection, folder: Path, min_length: int | None, ignore: frozenset[str] | None
 ) -> Update:
-    """Bring the index in the file at `path` up to date with the texts of `folder`."""
+    """Bring the index in `db` up to date with the texts of `folder`."""
     counts: Counter[texts.Kind] = Counter()
     skipped: dict[str, str] = {}
-    with _connected(path, "rwc") as (db, _):
-        # One transaction: closing without the commit leaves the index as it was.
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS texts (name TEXT PRIMARY KEY, size INTEGER,"
-            " mtime_ns INTEGER, sha256 TEXT, lines TEXT, tally TEXT)"
-        )
-        db.execute("CREATE TABLE IF NOT EXISTS settings (min_length INTEGER, ignore TEXT)")
-        had = _settings(db)
-        settings = Settings(
-            had.min_length if min_length is None else min_length,
-            had.ignore if ignore is None else ignore,
-        )
-        db.execute("DELETE FROM settings")
-        db.execute(
-            "INSERT INTO settings VALUES (?, ?)",
-            (settings.min_length, json.dumps(sorted(settings.ignore))),
-        )
-        for difference in texts.compare(folder, _known(db), reread_all=settings != had):
-            _apply(db, difference, settings)
-            if not isinstance(difference, texts.Skipped):
-                counts[difference.kind] += 1
-            if isinstance(difference, texts.Removed | texts.Skipped) and difference.skipped:
-                skipped[difference.name] = difference.skipped
-        db.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
-        db.execute("COMMIT")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS texts (name TEXT PRIMARY KEY, size INTEGER,"
+        " mtime_ns INTEGER, sha256 TEXT, lines TEXT, tally TEXT)"
+    )
+    db.execute("CREATE TABLE IF NOT EXISTS settings (min_length INTEGER, ignore TEXT)")
+    had = _settings(db)
+    settings = Settings(
+        had.min_length if min_length is None else min_length,
+        had.ignore if ignore is None else ignore,
+    )
+    db.execute("DELETE FROM settings")
+    db.execute(
+        "INSERT INTO settings VALUES (?, ?)",
+        (settings.min_length, json.dumps(sorted(settings.ignore))),
+    )
+    for difference in texts.compare(folder, _known(db), reread_all=settings != had):
+        _apply(db, difference, settings)
+        if not isinstance(difference, texts.Skipped):
+            counts[difference.kind] += 1
+        if isinstance(difference, texts.Removed | texts.Skipped) and difference.skipped:
+            skipped[difference.name] = difference.skipped
+    db.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
     return Update(counts, skipped)
 
 
@@ -193,29 +261,11 @@ def _apply(db: sqlite3.Connection, difference: texts.Difference, settings: Setti
 
 
 @contextmanager
-def _connected(path: Path, mode: Literal["rw", "rwc"]) -> Iterator[tuple[sqlite3.Connection, int]]:
-    """The one place an index is opened: its connection, and the version that wrote it.
-
-    Raises OtherVersionError for an index of another version.
-    """
-    uri = f"{path.resolve().as_uri()}?mode={mode}"
-    with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
-        # The version is set in the transaction that writes the index, so 0 means never written.
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, FORMAT_VERSION):
-            raise OtherVersionError
-        yield db, version
-
-
-@contextmanager
 def _opened(folder: Path) -> Iterator[sqlite3.Connection | None]:
-    """The index of `folder`, open to be read, or None without an index."""
-    path = _home(folder) / "index.db"
-    if not path.is_file():
-        yield None
-        return
-    # `rw` never creates the file, and can still roll back what a cut-off run left.
-    with _connected(path, "rw") as (db, version):
+    """A copy of the index of `folder` to read, or None without an index."""
+    _home(folder)
+    content, _ = _read(folder, ".wordtally/index.db") or (b"", None)
+    with _connected(content) as (db, version):
         yield db if version else None
 
 

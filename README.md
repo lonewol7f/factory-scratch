@@ -42,6 +42,8 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 
 `index` builds the index, in `notes/.wordtally/`, which git ignores, or brings it up to date. A link in the place of that folder, of the `.gitignore` in it or of a file of the index is refused and not followed, wherever it leads; `notes` itself may be a link. No command removes such a link, so delete it by hand.
 
+`index` puts a new file in the place of the old index and never writes into one that is there, so a file that `index.db` is a hard link to keeps its content.
+
 ```bash
 uv run wordtally-corpus index notes
 ```
