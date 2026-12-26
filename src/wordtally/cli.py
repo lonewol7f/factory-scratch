@@ -47,7 +47,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Leave out words shorter than N characters.",
     )
     parser.add_argument("--json", action="store_true", help="Print the result as one JSON object.")
-    args = parser.parse_args(argv)
+    # parse_intermixed_args takes paths between options, but on some Pythons (3.11) it loses
+    # `--`. So what follows `--` is kept from it and added to the paths afterwards.
+    argv = sys.argv[1:] if argv is None else argv
+    end = argv.index("--") if "--" in argv else len(argv)
+    after_dashes = argv[end + 1 :]
+    # A stand-in holds a place for each of them, so that argparse still finds the paths it asks
+    # for. They go first: at the end, one would be taken as the value of an option left without.
+    stand_ins = ["-"] * len(after_dashes)
+    args = parser.parse_intermixed_args(stand_ins + argv[:end])
+    args.path = args.path[len(stand_ins) :] + after_dashes
     if args.path.count("-") > 1:
         parser.error("`-` can be given only once")
     files: list[tuple[str, Counter[str]]] = []
@@ -57,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as err:
             print(f"wordtally: can't read {Path(path)}: {err.strerror or err}", file=sys.stderr)
             continue
-        files.append((str(Path(path)), tally(text, args.min_length)))
+        files.append((path, tally(text, args.min_length)))
     status = 0 if len(files) == len(args.path) else 1
     total = add_up(counts for _, counts in files)
     top = None if args.top is None else most_common(total, args.top)

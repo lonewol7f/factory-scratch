@@ -150,9 +150,11 @@ def test_a_word_in_both_files_is_one_distinct_word_of_the_total(
 
 
 @pytest.mark.usefixtures("two_files")
-def test_a_path_is_shown_as_an_error_would_name_it(capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_line_starts_with_the_path_as_it_was_given(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["./a.txt", "b.txt"]) == 0
-    assert capsys.readouterr().out.startswith("a.txt: 6 words, 4 distinct\n")
+    assert capsys.readouterr().out == (
+        "./a.txt: 6 words, 4 distinct\nb.txt: 3 words, 3 distinct\ntotal: 9 words, 5 distinct\n"
+    )
 
 
 @pytest.mark.usefixtures("two_files")
@@ -382,3 +384,172 @@ def test_json_writes_characters_outside_ascii_as_they_are(
     Path("caf\u00e9.txt").write_text(A_TEXT, encoding="utf-8")
     assert main(["--json", "caf\u00e9.txt"]) == 0
     assert '"path": "caf\u00e9.txt"' in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("two_files")
+def test_an_option_between_two_paths_prints_what_it_would_before_them(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["a.txt", "--top", "2", "b.txt"]) == 0
+    assert capsys.readouterr().out == (
+        "a.txt: 6 words, 4 distinct\nb.txt: 3 words, 3 distinct\ntotal: 9 words, 5 distinct\n"
+        "3 the\n2 cat\n"
+    )
+
+
+def test_min_length_after_a_path_applies_to_that_path_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("a.txt").write_text(SHORT_WORDS_TEXT, encoding="utf-8")
+    Path("b.txt").write_text("The dog ran home.", encoding="utf-8")
+    assert main(["a.txt", "--min-length", "4", "b.txt"]) == 0
+    assert capsys.readouterr().out == (
+        "a.txt: 2 words, 2 distinct\nb.txt: 1 words, 1 distinct\ntotal: 3 words, 2 distinct\n"
+    )
+
+
+@pytest.mark.usefixtures("two_files")
+def test_json_between_two_paths_prints_what_it_would_before_them(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--json", "a.txt", "b.txt"]) == 0
+    before = capsys.readouterr().out
+    assert main(["a.txt", "--json", "b.txt"]) == 0
+    assert capsys.readouterr().out == before
+
+
+@pytest.mark.usefixtures("two_files")
+def test_a_dash_after_an_option_reads_standard_input(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", stdin_holding(B_TEXT))
+    assert main(["a.txt", "--json", "-"]) == 0
+    assert json.loads(capsys.readouterr().out)["files"] == [
+        {"path": "a.txt", "words": 6, "distinct": 4},
+        {"path": "-", "words": 3, "distinct": 3},
+    ]
+
+
+@pytest.mark.usefixtures("two_files")
+def test_options_between_three_paths_apply_to_all_of_them(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Path("c.txt").write_text("cat", encoding="utf-8")
+    assert main(["a.txt", "--top", "2", "b.txt", "--json", "c.txt"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [entry["path"] for entry in result["files"]] == ["a.txt", "b.txt", "c.txt"]
+    assert result["top"] == [{"word": "cat", "count": 3}, {"word": "the", "count": 3}]
+
+
+def test_a_dash_given_twice_around_an_option_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", stdin_holding(A_TEXT))
+    with pytest.raises(SystemExit) as exit_info:
+        main(["-", "--json", "-"])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "`-` can be given only once" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.usefixtures("two_files")
+def test_an_unknown_option_between_two_paths_is_a_usage_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["a.txt", "--nope", "b.txt"])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "--nope" in captured.err
+    assert captured.out == ""
+
+
+def test_a_path_after_two_dashes_may_start_with_a_dash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("-odd.txt").write_text(A_TEXT, encoding="utf-8")
+    assert main(["--", "-odd.txt"]) == 0
+    assert capsys.readouterr().out == "6 words, 4 distinct\n"
+    Path("b.txt").write_text(B_TEXT, encoding="utf-8")
+    assert main(["b.txt", "--top", "2", "--", "-odd.txt"]) == 0
+    assert capsys.readouterr().out == (
+        "b.txt: 3 words, 3 distinct\n-odd.txt: 6 words, 4 distinct\ntotal: 9 words, 5 distinct\n"
+        "3 the\n2 cat\n"
+    )
+
+
+@pytest.mark.usefixtures("two_files")
+def test_json_has_each_path_as_it_was_given(capsys: pytest.CaptureFixture[str]) -> None:
+    Path("ch").mkdir()
+    Path("ch/a.txt").write_text(A_TEXT, encoding="utf-8")
+    Path("ch/b.txt").write_text(B_TEXT, encoding="utf-8")
+    assert main(["--json", "./ch/a.txt", "ch//b.txt"]) == 0
+    files = json.loads(capsys.readouterr().out)["files"]
+    assert [entry["path"] for entry in files] == ["./ch/a.txt", "ch//b.txt"]
+
+
+@pytest.mark.usefixtures("two_files")
+def test_json_with_one_path_has_it_as_it_was_given(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--json", "./a.txt"]) == 0
+    assert json.loads(capsys.readouterr().out)["files"][0]["path"] == "./a.txt"
+
+
+@pytest.mark.usefixtures("two_files")
+def test_a_file_named_dash_is_told_apart_from_standard_input(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("-").write_text(A_TEXT, encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", stdin_holding(B_TEXT))
+    assert main(["--json", "./-", "-"]) == 0
+    assert json.loads(capsys.readouterr().out)["files"] == [
+        {"path": "./-", "words": 6, "distinct": 4},
+        {"path": "-", "words": 3, "distinct": 3},
+    ]
+    monkeypatch.setattr(sys, "stdin", stdin_holding(B_TEXT))
+    assert main(["./-", "-"]) == 0
+    assert capsys.readouterr().out == (
+        "./-: 6 words, 4 distinct\n-: 3 words, 3 distinct\ntotal: 9 words, 5 distinct\n"
+    )
+
+
+@pytest.mark.usefixtures("two_files")
+def test_an_option_between_paths_keeps_each_as_it_was_given(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["./a.txt", "--json", "b.txt"]) == 0
+    files = json.loads(capsys.readouterr().out)["files"]
+    assert [entry["path"] for entry in files] == ["./a.txt", "b.txt"]
+
+
+@pytest.mark.usefixtures("two_files")
+def test_an_error_names_a_single_path_as_before(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["./absent.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "wordtally: can't read absent.txt: No such file or directory\n"
+
+
+def test_a_coloured_usage_error_is_the_same_with_and_without_two_dashes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("PYTHON_COLORS", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    errors = []
+    for argv in (["--top", "0", "a.txt"], ["--top", "0", "--", "a.txt"]):
+        with pytest.raises(SystemExit):
+            main(argv)
+        errors.append(capsys.readouterr().err)
+    assert errors[1] == errors[0]
+
+
+def test_an_option_left_without_a_value_before_two_dashes_says_so(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--top", "--", "a.txt"])
+    assert exit_info.value.code == 2
+    assert "argument --top: expected one argument" in capsys.readouterr().err
