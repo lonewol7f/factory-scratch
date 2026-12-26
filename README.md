@@ -1,6 +1,6 @@
 # wordtally
 
-A scratch project for trying out the software factory. It counts the words in a text file.
+A scratch project for trying out the software factory. It counts the words in one or more text files.
 
 ```bash
 uv sync
@@ -35,6 +35,40 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 2 words, 2 distinct
 1 home
 ```
+
+Give several paths to count them all at once. Each has its own line, in the order given, and a total follows. The total's distinct count counts a word once, however many files have it.
+
+```bash
+uv run wordtally a.txt b.txt
+```
+
+For `a.txt` holding `The cat sat. The cat ran!` and `b.txt` holding `The dog ran.` it prints:
+
+```text
+a.txt: 6 words, 4 distinct
+b.txt: 3 words, 3 distinct
+total: 9 words, 5 distinct
+```
+
+With several paths, `--top N` lists the most common words of all of them together, after the total, and `--min-length N` applies to every path.
+
+A path that can't be read is reported on standard error. The others are still counted, and the exit code is 1.
+
+Give `-` as a path to read standard input, alone or beside files. It can be given once.
+
+```bash
+echo "The dog ran." | uv run wordtally a.txt -
+```
+
+prints:
+
+```text
+a.txt: 6 words, 4 distinct
+-: 3 words, 3 distinct
+total: 9 words, 5 distinct
+```
+
+To count a file that is itself named `-`, give it as `./-`.
 
 ## Develop
 
