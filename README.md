@@ -36,6 +36,33 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+## A folder of texts
+
+`wordtally-corpus` keeps an index of a folder of texts and answers from it. A text is a file whose name ends in `.txt` or `.md`, anywhere under the folder, except inside a folder whose name starts with `.`; links that lead out of the folder are not followed. The examples use a folder `notes` with two texts: `a.txt` holding `cat cat dog` and `b.txt` holding `dog bird`.
+
+`index` builds the index, in `notes/.wordtally/`, which git ignores:
+
+```bash
+uv run wordtally-corpus index notes
+```
+
+prints `indexed 2 texts: 2 new, 0 changed, 0 removed, 0 unchanged`. Every run builds the index from nothing, so every text counts as new.
+
+`list` prints each text's words and distinct words, then a line for the whole corpus, which counts a word once however many texts have it:
+
+```bash
+uv run wordtally-corpus list notes
+```
+
+```text
+name   words  distinct
+a.txt      3         2
+b.txt      2         2
+2 texts, 5 words, 3 distinct
+```
+
+Texts come in order of name. `--sort words` and `--sort distinct` put the largest first, and `--json` prints the same answer as one JSON object. `list` answers from the index as it is, so run `index` again after the texts change.
+
 ## Develop
 
 ```bash
