@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from wordtally.report import PathTally, one_path_text, several_paths_text
+from wordtally.report import PathTally, as_json, one_path_text, several_paths_text
 from wordtally.tally import add_up, most_common, tally
 
 STANDARD_INPUT = "-"
@@ -65,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
         default=1,
         help="Leave out words shorter than N characters.",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print one JSON object on one line in place of the text.",
+    )
     args = parser.parse_intermixed_args(_shield_dashes(sys.argv[1:] if argv is None else argv))
     if args.paths.count(STANDARD_INPUT) > 1:
         parser.error(f"{STANDARD_INPUT} can be given only once")
@@ -79,11 +84,13 @@ def main(argv: list[str] | None = None) -> int:
         tallies.append(PathTally(shown, tally(text, args.min_length)))
     all_read = len(tallies) == len(args.paths)
     total = add_up(counts for _, counts in tallies)
-    top = most_common(total, args.top) if args.top is not None else []
-    if len(args.paths) > 1:
-        print(several_paths_text(tallies, total, top))
+    top = most_common(total, args.top) if args.top is not None else None
+    if args.json:
+        print(as_json(tallies, total, top))
+    elif len(args.paths) > 1:
+        print(several_paths_text(tallies, total, top or []))
     elif all_read:
-        print(one_path_text(total, top))
+        print(one_path_text(total, top or []))
     return 0 if all_read else 1
 
 

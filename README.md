@@ -70,6 +70,20 @@ total: 9 words, 5 distinct
 
 To count a file that is itself named `-`, give it as `./-`.
 
+Add `--json` to print one JSON object on one line in place of the text. Its shape is the same for one path and for several, and `top` is there only with `--top`.
+
+```bash
+uv run wordtally --json --top 2 a.txt b.txt
+```
+
+prints:
+
+```json
+{"files": [{"path": "a.txt", "words": 6, "distinct": 4}, {"path": "b.txt", "words": 3, "distinct": 3}], "total": {"words": 9, "distinct": 5}, "top": [{"word": "the", "count": 3}, {"word": "cat", "count": 2}]}
+```
+
+A path that can't be read is left out of `files` and reported on standard error, and the exit code is 1.
+
 ## Develop
 
 ```bash

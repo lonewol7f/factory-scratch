@@ -310,3 +310,64 @@ def test_a_dash_after_a_double_dash_is_still_standard_input(
     give_standard_input(monkeypatch, "The dog ran.")
     assert main(["--", "-"]) == 0
     assert capsys.readouterr().out == "3 words, 3 distinct\n"
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_prints_each_file_and_the_total_on_one_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--json", "a.txt", "b.txt"]) == 0
+    assert capsys.readouterr().out == (
+        '{"files": [{"path": "a.txt", "words": 6, "distinct": 4},'
+        ' {"path": "b.txt", "words": 3, "distinct": 3}],'
+        ' "total": {"words": 9, "distinct": 5}}\n'
+    )
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_with_top_carries_the_most_common_words(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--json", "--top", "2", "a.txt", "b.txt"]) == 0
+    assert capsys.readouterr().out == (
+        '{"files": [{"path": "a.txt", "words": 6, "distinct": 4},'
+        ' {"path": "b.txt", "words": 3, "distinct": 3}],'
+        ' "total": {"words": 9, "distinct": 5},'
+        ' "top": [{"word": "the", "count": 3}, {"word": "cat", "count": 2}]}\n'
+    )
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_shows_a_path_outside_ascii_as_it_is(capsys: pytest.CaptureFixture[str]) -> None:
+    Path("höhle.txt").write_text("The dog ran.", encoding="utf-8")
+    assert main(["--json", "höhle.txt"]) == 0
+    assert capsys.readouterr().out == (
+        '{"files": [{"path": "höhle.txt", "words": 3, "distinct": 3}],'
+        ' "total": {"words": 3, "distinct": 3}}\n'
+    )
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_leaves_out_a_path_that_cannot_be_read(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--json", "absent.txt", "b.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == (
+        '{"files": [{"path": "b.txt", "words": 3, "distinct": 3}],'
+        ' "total": {"words": 3, "distinct": 3}}\n'
+    )
+    assert captured.err == "wordtally: can't read absent.txt: No such file or directory\n"
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_with_nothing_readable_keeps_its_shape(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--json", "--top", "2", "absent.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == '{"files": [], "total": {"words": 0, "distinct": 0}, "top": []}\n'
+    assert captured.err == "wordtally: can't read absent.txt: No such file or directory\n"
+
+
+@pytest.mark.usefixtures("chapters")
+def test_json_with_one_path_has_the_shape_of_several(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--json", "a.txt"]) == 0
+    assert capsys.readouterr().out == (
+        '{"files": [{"path": "a.txt", "words": 6, "distinct": 4}],'
+        ' "total": {"words": 6, "distinct": 4}}\n'
+    )
