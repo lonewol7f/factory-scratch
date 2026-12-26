@@ -25,6 +25,17 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _minimum_overlap(value: str) -> float:
+    """An argparse type for a number from 0 to 1."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid number: {value!r}") from None
+    if not 0 <= number <= 1:
+        raise argparse.ArgumentTypeError(f"must be from 0 to 1, got {value}")
+    return number
+
+
 def _tally_file(path: Path, min_length: int, ignored: set[str]) -> Counter[str]:
     """The tally of the text at `path`, without its short words and the ignored ones."""
     counts = tally(read_text(path), min_length)
@@ -66,6 +77,18 @@ def main(argv: list[str] | None = None) -> int:
         default="text",
         help="How to print the comparison (default: text).",
     )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        metavar="FILE",
+        help="Write the output to FILE and print nothing.",
+    )
+    parser.add_argument(
+        "--fail-under",
+        type=_minimum_overlap,
+        metavar="X",
+        help="Exit with 3 when the overlap is below X, from 0 to 1.",
+    )
     args = parser.parse_args(argv)
     try:
         ignored = read_ignore_list(args.ignore) if args.ignore is not None else set()
@@ -81,7 +104,16 @@ def main(argv: list[str] | None = None) -> int:
         output = as_csv(comparison)
     else:
         output = as_text(comparison, args.show)
-    print(output, end="")
+    if args.out is None:
+        print(output, end="")
+    else:
+        try:
+            args.out.write_text(output, encoding="utf-8", newline="\n")
+        except OSError as err:
+            print(f"{parser.prog}: can't write {args.out}: {err.strerror}", file=sys.stderr)
+            return 1
+    if args.fail_under is not None and comparison.overlap < args.fail_under:
+        return 3
     return 0
 
 

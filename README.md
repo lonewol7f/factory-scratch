@@ -151,7 +151,26 @@ only in new: 1 distinct
 overlap: 0.600
 ```
 
-A text or an ignore list that can't be read, or that isn't valid UTF-8, is named on standard error, and the exit code is 1.
+Add `--out FILE` to write the output to a file, replacing what it held, and print nothing:
+
+```bash
+uv run wordtally-compare --format csv --out words.csv old.txt new.txt
+```
+
+Add `--fail-under X`, with X from 0 to 1, to stop a script when two texts have drifted too far apart. The output is the same, but the exit code is 3 when the overlap is below X. The overlap is compared as it is shown, to three decimal places:
+
+```bash
+uv run wordtally-compare --fail-under 0.7 old.txt new.txt
+```
+
+The exit codes are:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The texts were compared. |
+| 1 | A text or an ignore list can't be read or isn't valid UTF-8, or the `--out` file can't be written. Standard error names the file, and nothing is printed or written. |
+| 2 | The command was called the wrong way, such as with `--show 0`. |
+| 3 | The overlap is below `--fail-under`. |
 
 ## Develop
 

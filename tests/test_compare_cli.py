@@ -414,3 +414,77 @@ def test_an_unknown_format_is_a_usage_error(capsys: pytest.CaptureFixture[str]) 
     captured = capsys.readouterr()
     assert "usage:" in captured.err
     assert captured.out == ""
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_out_writes_the_output_to_a_file_and_prints_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--out", "result.txt", "old.txt", "new.txt"]) == 0
+    assert Path("result.txt").read_bytes() == SIX_LINES.encode()
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_an_out_file_that_cannot_be_written_is_an_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = Path("absent") / "result.txt"
+    assert main(["--out", str(path), "old.txt", "new.txt"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"wordtally-compare: can't write {path}: No such file or directory\n"
+    assert captured.out == ""
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+@pytest.mark.parametrize(("limit", "code"), [("0.7", 3), ("0.625", 0), ("0.6", 0)])
+def test_fail_under_makes_the_exit_code_3_for_a_lower_overlap(
+    limit: str, code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--fail-under", limit, "old.txt", "new.txt"]) == code
+    assert capsys.readouterr().out == SIX_LINES
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+@pytest.mark.parametrize("limit", ["1.5", "-0.1", "nan", "half"])
+def test_fail_under_outside_0_to_1_is_a_usage_error(
+    limit: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main([f"--fail-under={limit}", "old.txt", "new.txt"])
+    assert exit_info.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_fail_under_compares_with_the_overlap_as_it_is_shown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write(Path("two.txt"), "cat dog")
+    write(Path("three.txt"), "cat dog owl")
+    assert main(["--fail-under", "0.667", "two.txt", "three.txt"]) == 0
+    assert capsys.readouterr().out.endswith("overlap: 0.667\n")
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_out_is_written_when_the_overlap_is_too_low(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--out", "result.txt", "--fail-under", "0.7", "old.txt", "new.txt"]) == 3
+    assert Path("result.txt").read_text(encoding="utf-8") == SIX_LINES
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_out_is_not_written_when_a_text_cannot_be_read() -> None:
+    assert main(["--out", "result.txt", "old.txt", "absent.txt"]) == 1
+    assert not Path("result.txt").exists()
+    write(Path("result.txt"), "from an earlier run")
+    assert main(["--out", "result.txt", "old.txt", "absent.txt"]) == 1
+    assert Path("result.txt").read_text(encoding="utf-8") == "from an earlier run"
+
+
+@pytest.mark.usefixtures("in_folder_of_texts")
+def test_an_out_file_that_cannot_be_written_comes_before_a_low_overlap() -> None:
+    assert main(["--out", "absent/result.txt", "--fail-under", "0.7", "old.txt", "new.txt"]) == 1
