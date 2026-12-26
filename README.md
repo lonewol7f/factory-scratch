@@ -36,6 +36,25 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+## Compare two texts
+
+```bash
+uv run wordtally-compare old.txt new.txt
+```
+
+For `old.txt` holding `The cat sat on the sofa. The cat ran.` and `new.txt` holding `The dog sat on the sofa. A dog ran.` it prints:
+
+```text
+old: 9 words, 6 distinct
+new: 9 words, 7 distinct
+shared: 5 distinct
+only in old: 1 distinct
+only in new: 2 distinct
+overlap: 0.625
+```
+
+The overlap is the number of distinct words the two texts share, divided by the number of distinct words in either. Two texts without a word have an overlap of `0.000`.
+
 ## Develop
 
 ```bash
