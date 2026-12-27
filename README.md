@@ -90,6 +90,26 @@ the
 a
 ```
 
+Add `--rate` to compare by how often a word comes up, not how many times, which suits texts of different lengths. Wherever a word's count is shown, `--rate` shows its occurrences per 1,000 words of its text, to one decimal place. A text's words are those left after `--min-length` and `--ignore`.
+
+```bash
+uv run wordtally-compare --rate --show 2 old.txt new.txt
+```
+
+For the two files above, these lines follow the six, which stay as they are:
+
+```text
+only in old:
+  222.2 cat
+only in new:
+  222.2 dog
+  111.1 a
+changed most:
+  the 333.3 -> 222.2
+```
+
+With `--rate` the lists are ordered by rate. `changed most` lists the shared words whose rate differs, the largest difference in rate first. The choice and the order use the exact rates, so only the printed figures are rounded.
+
 ## Develop
 
 ```bash

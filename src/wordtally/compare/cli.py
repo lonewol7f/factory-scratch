@@ -2,10 +2,11 @@
 
 import argparse
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from wordtally.cli import _positive_int
-from wordtally.compare import Comparison, Lists, compare
+from wordtally.compare import Amount, Comparison, Lists, compare
 from wordtally.reading import ReadError, read_ignore_list, read_text
 from wordtally.tally import tally
 
@@ -24,12 +25,19 @@ def _as_text(figures: Comparison) -> str:
     )
 
 
+def _shown(amount: Amount) -> str:
+    """A count as it is, a rate to one decimal place."""
+    return f"{float(amount):.1f}" if isinstance(amount, Fraction) else str(amount)
+
+
 def _lists_as_text(lists: Lists) -> str:
     """The three lists, each under its heading."""
     sections = {
-        "only in old": [f"{count} {word}" for word, count in lists.only_in_old],
-        "only in new": [f"{count} {word}" for word, count in lists.only_in_new],
-        "changed most": [f"{c.word} {c.old} -> {c.new}" for c in lists.changed_most],
+        "only in old": [f"{_shown(n)} {word}" for word, n in lists.only_in_old],
+        "only in new": [f"{_shown(n)} {word}" for word, n in lists.only_in_new],
+        "changed most": [
+            f"{c.word} {_shown(c.old)} -> {_shown(c.new)}" for c in lists.changed_most
+        ],
     }
     lines: list[str] = []
     for heading, entries in sections.items():
@@ -62,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FILE",
         help="Leave out the words listed in FILE, one per line.",
     )
+    parser.add_argument(
+        "--rate",
+        action="store_true",
+        help="Show and order words by occurrences per 1,000 words of their text.",
+    )
     args = parser.parse_args(argv)
     try:
         ignored = read_ignore_list(args.ignore) if args.ignore else frozenset()
@@ -72,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     except ReadError as err:
         print(f"wordtally-compare: {err}", file=sys.stderr)
         return 1
-    answer = compare(old, new, args.show)
+    answer = compare(old, new, args.show, args.rate)
     print(_as_text(answer))
     if answer.lists is not None:
         print(_lists_as_text(answer.lists))
