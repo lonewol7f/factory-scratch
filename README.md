@@ -36,6 +36,42 @@ For a file holding `The cat sat on the sofa. The cat ran home!` it prints:
 1 home
 ```
 
+Give several paths to get a line for each, in the order given, and then a total. The total's distinct count counts a word once, however many files have it. `--top` then lists the most common words of all of them together, and `--min-length` applies to every path. With `a.txt` holding `The cat sat. The cat ran!` and `b.txt` holding `The dog ran.`:
+
+```bash
+uv run wordtally a.txt b.txt
+```
+
+```text
+a.txt: 6 words, 4 distinct
+b.txt: 3 words, 3 distinct
+total: 9 words, 5 distinct
+```
+
+A path that can't be read is reported on standard error, the others are still counted, and the exit code is 1.
+
+`-` stands for standard input, read as UTF-8, alone or beside files. It can be given only once.
+
+```bash
+echo 'The dog ran.' | uv run wordtally a.txt -
+```
+
+```text
+a.txt: 6 words, 4 distinct
+-: 3 words, 3 distinct
+total: 9 words, 5 distinct
+```
+
+Add `--json` to print one JSON object on one line in place of the text, in the same shape for one path and for several. `top` is there only with `--top`.
+
+```bash
+uv run wordtally --json --top 2 a.txt b.txt
+```
+
+```text
+{"files": [{"path": "a.txt", "words": 6, "distinct": 4}, {"path": "b.txt", "words": 3, "distinct": 3}], "total": {"words": 9, "distinct": 5}, "top": [{"word": "the", "count": 3}, {"word": "cat", "count": 2}]}
+```
+
 ## Develop
 
 ```bash
