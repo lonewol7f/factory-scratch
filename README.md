@@ -55,6 +55,26 @@ overlap: 0.625
 
 The overlap is the number of distinct words the two texts share, divided by the number of distinct words in either. It is `0.000` for two texts without a word. A text that can't be read, or isn't UTF-8, is named on standard error, and the exit code is 1.
 
+Add `--show N` to list the words that differ after those six lines, at most N words under each heading. N must be at least 1.
+
+```bash
+uv run wordtally-compare --show 2 old.txt new.txt
+```
+
+For the two files above, these lines follow the six:
+
+```text
+only in old:
+  2 cat
+only in new:
+  2 dog
+  1 a
+changed most:
+  the 3 -> 2
+```
+
+`only in old` and `only in new` list words as `<count> <word>`, most common first. `changed most` lists the shared words whose count differs, as `<word> <old count> -> <new count>`, the largest difference first whichever way it went. Ties are alphabetical, and a list with nothing in it says `(none)`.
+
 ## Develop
 
 ```bash

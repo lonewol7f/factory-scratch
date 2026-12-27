@@ -4,7 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from wordtally.compare import Comparison, compare
+from wordtally.cli import _positive_int
+from wordtally.compare import Comparison, Lists, compare
 from wordtally.reading import ReadError, read_text
 from wordtally.tally import tally
 
@@ -23,11 +24,31 @@ def _as_text(figures: Comparison) -> str:
     )
 
 
+def _lists_as_text(lists: Lists) -> str:
+    """The three lists, each under its heading."""
+    sections = {
+        "only in old": [f"{count} {word}" for word, count in lists.only_in_old],
+        "only in new": [f"{count} {word}" for word, count in lists.only_in_new],
+        "changed most": [f"{c.word} {c.old} -> {c.new}" for c in lists.changed_most],
+    }
+    lines: list[str] = []
+    for heading, entries in sections.items():
+        lines.append(f"{heading}:")
+        lines.extend(f"  {entry}" for entry in entries or ["(none)"])
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Compare the words of two text files."""
     parser = argparse.ArgumentParser(prog="wordtally-compare", description=main.__doc__)
     parser.add_argument("old", type=Path, metavar="OLD", help="The UTF-8 text to compare from.")
     parser.add_argument("new", type=Path, metavar="NEW", help="The UTF-8 text to compare to.")
+    parser.add_argument(
+        "--show",
+        type=_positive_int,
+        metavar="N",
+        help="Also list at most N words only in OLD, only in NEW, and changed most.",
+    )
     args = parser.parse_args(argv)
     try:
         old = tally(read_text(args.old))
@@ -35,5 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     except ReadError as err:
         print(f"wordtally-compare: {err}", file=sys.stderr)
         return 1
-    print(_as_text(compare(old, new)))
+    answer = compare(old, new, args.show)
+    print(_as_text(answer))
+    if answer.lists is not None:
+        print(_lists_as_text(answer.lists))
     return 0
