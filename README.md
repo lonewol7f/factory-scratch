@@ -150,6 +150,29 @@ the,3,2,-1
 
 With `--rate`, the JSON lists and the three CSV columns hold rates to one decimal place. `change` is the difference of the exact rates, rounded where it is shown.
 
+### In scripts
+
+Add `--out FILE` to write the output, in whichever format you asked for, to FILE as UTF-8. Nothing is printed on standard output. If a text or the `--ignore` file can't be used, FILE is not written.
+
+```bash
+uv run wordtally-compare --format json --out result.json old.txt new.txt
+```
+
+Add `--fail-under X`, with X from 0 to 1, to make the exit code 3 when the overlap is below X. The output is the same either way. The overlap compared is the one shown, to three decimal places, so an overlap of `0.667` is not below 0.667.
+
+```bash
+uv run wordtally-compare --fail-under 0.7 old.txt new.txt
+```
+
+For the two files above, whose overlap is `0.625`, this exits with 3.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The texts were compared, and the overlap is not below `--fail-under`, if given. |
+| 1 | A file can't be read, isn't UTF-8 or, for `--out`, can't be written. It is named on standard error, and nothing is printed on standard output. |
+| 2 | Usage error, such as `--fail-under 1.5`. |
+| 3 | The overlap is below `--fail-under`. |
+
 ## Develop
 
 ```bash

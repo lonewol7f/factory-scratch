@@ -96,6 +96,18 @@ def _as_csv(figures: Comparison) -> str:
     return out.getvalue()
 
 
+def _from_0_to_1(value: str) -> float:
+    """A number from 0 to 1, both included."""
+    try:
+        number = float(value)
+    except ValueError:
+        number = -1.0
+    # NaN is in no range, so this refuses it too.
+    if not 0 <= number <= 1:
+        raise argparse.ArgumentTypeError(f"must be a number from 0 to 1, not {value!r}")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     """Compare the words of two text files."""
     parser = argparse.ArgumentParser(prog="wordtally-compare", description=main.__doc__)
@@ -131,6 +143,18 @@ def main(argv: list[str] | None = None) -> int:
         default="text",
         help="How to print the comparison (default: text).",
     )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        metavar="FILE",
+        help="Write the output to FILE, as UTF-8, instead of printing it.",
+    )
+    parser.add_argument(
+        "--fail-under",
+        type=_from_0_to_1,
+        metavar="X",
+        help="Exit with 3 when the overlap is below X.",
+    )
     args = parser.parse_args(argv)
     try:
         ignored = read_ignore_list(args.ignore) if args.ignore else frozenset()
@@ -143,11 +167,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     answer = compare(old, new, args.show, args.rate)
     if args.format == "json":
-        print(_as_json(answer, args.old, args.new))
+        output = _as_json(answer, args.old, args.new) + "\n"
     elif args.format == "csv":
-        print(_as_csv(answer), end="")
+        output = _as_csv(answer)
     else:
-        print(_as_text(answer))
+        output = _as_text(answer) + "\n"
         if answer.lists is not None:
-            print(_lists_as_text(answer.lists))
+            output += _lists_as_text(answer.lists) + "\n"
+    if args.out:
+        try:
+            args.out.write_text(output, encoding="utf-8")
+        except OSError as err:
+            print(f"wordtally-compare: can't write {args.out}: {err.strerror}", file=sys.stderr)
+            return 1
+    else:
+        print(output, end="")
+    if args.fail_under is not None and round(answer.overlap, 3) < args.fail_under:
+        return 3
     return 0

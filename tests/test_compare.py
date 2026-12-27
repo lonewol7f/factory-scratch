@@ -506,3 +506,97 @@ def test_rate_of_a_text_without_a_word_lists_the_other_texts_words(
         lines = capsys.readouterr().out.splitlines()
         assert lines[lines.index(heading) + 1 :][:2] == ["  666.7 cat", "  333.3 dog"]
         assert lines[-2:] == ["changed most:", "  (none)"]
+
+
+@pytest.mark.parametrize("form", ["text", "json", "csv"])
+def test_out_writes_what_would_have_been_printed_to_the_file(
+    form: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT + " Café.")
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    args = ["--format", form, "--show", "5", old, new]
+    assert main(args) == 0
+    printed = capsys.readouterr().out
+    result = tmp_path / "result.txt"
+    assert main(["--out", str(result), *args]) == 0
+    assert capsys.readouterr().out == ""
+    assert result.read_text(encoding="utf-8") == printed
+
+
+def test_an_out_file_that_cannot_be_written_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    result = tmp_path / "absent" / "result.txt"
+    assert main(["--out", str(result), old, old]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"wordtally-compare: can't write {result}: No such file or directory\n"
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("bad", ["a missing text", "a text not in UTF-8", "a missing ignore file"])
+def test_an_out_file_is_not_written_when_an_input_cannot_be_used(
+    bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    there = _write(tmp_path, "there.txt", OLD_TEXT)
+    absent = str(tmp_path / "absent.txt")
+    latin = tmp_path / "latin.txt"
+    latin.write_bytes(b"caf\xe9")
+    args = {
+        "a missing text": [there, absent],
+        "a text not in UTF-8": [there, str(latin)],
+        "a missing ignore file": ["--ignore", absent, there, there],
+    }[bad]
+    kept = Path(_write(tmp_path, "kept.txt", "from before"))
+    result = tmp_path / "result.txt"
+    for out in (kept, result):
+        assert main(["--out", str(out), *args]) == 1
+        assert capsys.readouterr().out == ""
+    assert kept.read_text(encoding="utf-8") == "from before"
+    assert not result.exists()
+
+
+def test_fail_under_makes_the_exit_code_3_when_the_overlap_is_below_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--fail-under", "0.7", old, new]) == 3
+    below = capsys.readouterr().out
+    assert main(["--fail-under", "0.6", old, new]) == 0
+    assert capsys.readouterr().out == below
+    assert below.endswith("overlap: 0.625\n")
+    assert main(["--fail-under", "0.625", old, new]) == 0
+
+
+def test_fail_under_goes_by_the_overlap_to_three_decimal_places(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", "cat dog")
+    new = _write(tmp_path, "new.txt", "cat dog cow")
+    assert main(["--fail-under", "0.667", old, new]) == 0
+    assert capsys.readouterr().out.endswith("overlap: 0.667\n")
+
+
+@pytest.mark.parametrize("given", ["--fail-under=1.5", "--fail-under=-0.1", "--fail-under=nan"])
+def test_fail_under_outside_0_to_1_is_a_usage_error(
+    given: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    with pytest.raises(SystemExit) as exit_info:
+        main([given, old, old])
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_fail_under_with_out_writes_the_file_and_an_error_still_exits_with_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    result = tmp_path / "result.txt"
+    assert main(["--fail-under", "0.7", "--out", str(result), old, new]) == 3
+    assert capsys.readouterr().out == ""
+    assert result.read_text(encoding="utf-8").endswith("overlap: 0.625\n")
+    unwritable = str(tmp_path / "absent" / "result.txt")
+    assert main(["--fail-under", "0.7", "--out", unwritable, old, new]) == 1
