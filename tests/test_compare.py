@@ -1,10 +1,11 @@
 """Comparing two texts, as figures and as the wordtally-compare command."""
 
+import json
 from pathlib import Path
 
 import pytest
 
-from wordtally.compare import Change, Comparison, Lists, Side, compare
+from wordtally.compare import Comparison, Lists, Side, WordAmounts, compare
 from wordtally.compare.cli import main
 from wordtally.tally import tally
 
@@ -34,6 +35,156 @@ def test_the_command_prints_six_lines_about_two_texts(
     )
 
 
+def test_format_json_prints_the_figures_as_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, "old.txt", OLD_TEXT)
+    _write(tmp_path, "new.txt", NEW_TEXT)
+    monkeypatch.chdir(tmp_path)
+    assert main(["--format", "json", "old.txt", "new.txt"]) == 0
+    assert capsys.readouterr().out == (
+        '{"old": {"path": "old.txt", "words": 9, "distinct": 6}, '
+        '"new": {"path": "new.txt", "words": 9, "distinct": 7}, '
+        '"shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625}\n'
+    )
+
+
+def test_format_json_with_show_has_the_three_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--format", "json", "--show", "2", old, new]) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    assert out.endswith(
+        '"overlap": 0.625, "lists": {"only_in_old": [{"word": "cat", "count": 2}], '
+        '"only_in_new": [{"word": "dog", "count": 2}, {"word": "a", "count": 1}], '
+        '"changed_most": [{"word": "the", "old": 3, "new": 2}]}}\n'
+    )
+    assert main(["--format", "json", "--show", "2", old, old]) == 0
+    assert json.loads(capsys.readouterr().out)["lists"] == {
+        "only_in_old": [],
+        "only_in_new": [],
+        "changed_most": [],
+    }
+    assert main(["--format", "json", old, new]) == 0
+    assert "lists" not in json.loads(capsys.readouterr().out)
+
+
+def test_format_json_with_rate_has_rates_in_the_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--format", "json", "--rate", "--show", "1", old, new]) == 0
+    assert json.loads(capsys.readouterr().out)["lists"] == {
+        "only_in_old": [{"word": "cat", "count": 222.2}],
+        "only_in_new": [{"word": "dog", "count": 222.2}],
+        "changed_most": [{"word": "the", "old": 333.3, "new": 222.2}],
+    }
+
+
+def test_format_json_keeps_a_path_as_it_was_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, "café.txt", OLD_TEXT)
+    monkeypatch.chdir(tmp_path)
+    assert main(["--format", "json", "./café.txt", "café.txt"]) == 0
+    out = capsys.readouterr().out
+    assert '"old": {"path": "./café.txt", ' in out
+    assert '"new": {"path": "café.txt", ' in out
+
+
+def test_format_csv_prints_every_word_with_its_counts_and_change(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--format", "csv", old, new]) == 0
+    assert capsys.readouterr().out == (
+        "word,old,new,change\n"
+        "a,0,1,1\n"
+        "cat,2,0,-2\n"
+        "dog,0,2,2\n"
+        "on,1,1,0\n"
+        "ran,1,1,0\n"
+        "sat,1,1,0\n"
+        "sofa,1,1,0\n"
+        "the,3,2,-1\n"
+    )
+
+
+def test_format_csv_with_rate_has_rates_and_their_exact_difference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--format", "csv", "--rate", old, new]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == ["word,old,new,change", "a,0.0,111.1,111.1", "cat,222.2,0.0,-222.2"]
+    assert lines[-1] == "the,333.3,222.2,-111.1"
+    # The exact difference is 333.33..., though the two rounded rates differ by 333.4.
+    old = _write(tmp_path, "old.txt", "cat ant bee")
+    new = _write(tmp_path, "new.txt", "cat cat ant")
+    assert main(["--format", "csv", "--rate", old, new]) == 0
+    assert "cat,333.3,666.7,333.3" in capsys.readouterr().out.splitlines()
+
+
+def test_format_csv_with_rate_shows_a_fall_that_rounds_to_nothing_as_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # cat falls from 1,000 / 1,000 words to 1,000 / 1,010, which is 0.0099 per 1,000 less.
+    old = _write(tmp_path, "old.txt", "cat" + " dog" * 999)
+    new = _write(tmp_path, "new.txt", "cat" + " dog" * 1009)
+    assert main(["--format", "csv", "--rate", old, new]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == "cat,1.0,1.0,0.0"
+
+
+def test_show_makes_no_difference_to_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--format", "csv", old, new]) == 0
+    without = capsys.readouterr().out
+    assert main(["--format", "csv", "--show", "1", old, new]) == 0
+    assert capsys.readouterr().out == without
+
+
+def test_min_length_applies_to_json_and_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--min-length", "4", "--format", "json", old, new]) == 0
+    assert json.loads(capsys.readouterr().out)["old"]["words"] == 1
+    assert main(["--min-length", "4", "--format", "csv", old, new]) == 0
+    assert capsys.readouterr().out == "word,old,new,change\nsofa,1,1,0\n"
+
+
+def test_ignore_applies_to_json_and_csv(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    ignore = _write(tmp_path, "ignore.txt", "the\ndog\n")
+    assert main(["--ignore", ignore, "--format", "json", old, new]) == 0
+    assert json.loads(capsys.readouterr().out)["old"]["words"] == 6
+    assert main(["--ignore", ignore, "--format", "csv", old, new]) == 0
+    words = [line.split(",")[0] for line in capsys.readouterr().out.splitlines()[1:]]
+    assert words == ["a", "cat", "on", "ran", "sat", "sofa"]
+
+
+def test_format_text_prints_the_same_as_no_format(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _write(tmp_path, "old.txt", OLD_TEXT)
+    new = _write(tmp_path, "new.txt", NEW_TEXT)
+    assert main(["--show", "2", old, new]) == 0
+    without = capsys.readouterr().out
+    assert main(["--format", "text", "--show", "2", old, new]) == 0
+    assert capsys.readouterr().out == without
+
+
 def test_compare_answers_with_the_figures_of_two_tallies() -> None:
     assert compare(tally(OLD_TEXT), tally(NEW_TEXT)) == Comparison(
         old=Side(words=9, distinct=6),
@@ -42,6 +193,16 @@ def test_compare_answers_with_the_figures_of_two_tallies() -> None:
         only_in_old=1,
         only_in_new=2,
         overlap=0.625,
+        words=[
+            WordAmounts("a", 0, 1),
+            WordAmounts("cat", 2, 0),
+            WordAmounts("dog", 0, 2),
+            WordAmounts("on", 1, 1),
+            WordAmounts("ran", 1, 1),
+            WordAmounts("sat", 1, 1),
+            WordAmounts("sofa", 1, 1),
+            WordAmounts("the", 3, 2),
+        ],
     )
 
 
@@ -105,7 +266,7 @@ def test_compare_lists_at_most_n_words_with_ties_in_alphabetical_order() -> None
     assert compare(old, new, show=1).lists == Lists(
         only_in_old=[("fig", 2)],
         only_in_new=[("date", 2)],
-        changed_most=[Change("elm", 2, 1)],
+        changed_most=[WordAmounts("elm", 2, 1)],
     )
 
 
@@ -115,11 +276,11 @@ def test_compare_puts_the_largest_difference_first_whichever_way_it_went() -> No
     lists = compare(old, new, show=5).lists
     assert lists is not None
     assert lists.changed_most == [
-        Change("dot", 1, 4),
-        Change("bee", 3, 1),
-        Change("cow", 1, 3),
-        Change("eel", 3, 1),
-        Change("ant", 1, 2),
+        WordAmounts("dot", 1, 4),
+        WordAmounts("bee", 3, 1),
+        WordAmounts("cow", 1, 3),
+        WordAmounts("eel", 3, 1),
+        WordAmounts("ant", 1, 2),
     ]
 
 

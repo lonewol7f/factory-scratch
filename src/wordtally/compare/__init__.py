@@ -6,7 +6,7 @@ from fractions import Fraction
 
 from wordtally.tally import most_common
 
-# What the lists show for a word: its count, or with rates its exact occurrences per 1,000 words.
+# A word's count in the words and lists, or with rates its exact occurrences per 1,000 words.
 Amount = int | Fraction
 
 
@@ -19,8 +19,8 @@ class Side:
 
 
 @dataclass(frozen=True)
-class Change:
-    """A shared word whose count differs."""
+class WordAmounts:
+    """A word's count or rate in the old text and in the new."""
 
     word: str
     old: Amount
@@ -33,12 +33,15 @@ class Lists:
 
     only_in_old: list[tuple[str, Amount]]
     only_in_new: list[tuple[str, Amount]]
-    changed_most: list[Change]
+    changed_most: list[WordAmounts]
 
 
 @dataclass(frozen=True)
 class Comparison:
-    """The figures and lists for two texts. `shared` and `only_in_*` count distinct words."""
+    """The figures and lists for two texts. `shared` and `only_in_*` count distinct words.
+
+    `words` has every word of either text, in alphabetical order.
+    """
 
     old: Side
     new: Side
@@ -46,6 +49,7 @@ class Comparison:
     only_in_old: int
     only_in_new: int
     overlap: float
+    words: list[WordAmounts]
     lists: Lists | None = None
 
 
@@ -73,7 +77,7 @@ def _lists(old: Counter[str], new: Counter[str], n: int, rate: bool) -> Lists:
     old_amounts, new_amounts = _amounts(old, rate), _amounts(new, rate)
     changed = sorted(
         (
-            Change(word, old_amounts[word], new_amounts[word])
+            WordAmounts(word, old_amounts[word], new_amounts[word])
             for word in old.keys() & new.keys()
             if old_amounts[word] != new_amounts[word]
         ),
@@ -86,12 +90,22 @@ def _lists(old: Counter[str], new: Counter[str], n: int, rate: bool) -> Lists:
     )
 
 
+def _words(old: Counter[str], new: Counter[str], rate: bool) -> list[WordAmounts]:
+    old_amounts, new_amounts = _amounts(old, rate), _amounts(new, rate)
+    # A rate of nothing is still a rate, so that it is shown as one.
+    zero: Amount = Fraction(0) if rate else 0
+    return [
+        WordAmounts(word, old_amounts.get(word, zero), new_amounts.get(word, zero))
+        for word in sorted(old.keys() | new.keys())
+    ]
+
+
 def compare(
     old: Counter[str], new: Counter[str], show: int | None = None, rate: bool = False
 ) -> Comparison:
     """Compare the tallies of an old and a new text, with the lists when `show` is given.
 
-    With `rate`, the lists hold each word's exact rate per 1,000 words in place of its count.
+    With `rate`, the words and lists hold each word's exact rate per 1,000 words, not its count.
     """
     shared = len(old.keys() & new.keys())
     either = len(old.keys() | new.keys())
@@ -102,5 +116,6 @@ def compare(
         only_in_old=len(old) - shared,
         only_in_new=len(new) - shared,
         overlap=shared / either if either else 0.0,
+        words=_words(old, new, rate),
         lists=None if show is None else _lists(old, new, show, rate),
     )

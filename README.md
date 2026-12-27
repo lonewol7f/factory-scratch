@@ -110,6 +110,46 @@ changed most:
 
 With `--rate` the lists are ordered by rate. `changed most` lists the shared words whose rate differs, the largest difference in rate first. The choice and the order use the exact rates, so only the printed figures are rounded.
 
+### Formats
+
+`--format` takes `text`, `json` or `csv`. `text` is the default and prints what is shown above. `--min-length`, `--ignore` and `--rate` work with all three.
+
+```bash
+uv run wordtally-compare --format json old.txt new.txt
+```
+
+`json` prints one object on one line, with each `path` as you gave it:
+
+```json
+{"old": {"path": "old.txt", "words": 9, "distinct": 6}, "new": {"path": "new.txt", "words": 9, "distinct": 7}, "shared": 5, "only_in_old": 1, "only_in_new": 2, "overlap": 0.625}
+```
+
+With `--show 2` the object also has the three lists, a list with nothing in it being `[]`:
+
+```json
+"lists": {"only_in_old": [{"word": "cat", "count": 2}], "only_in_new": [{"word": "dog", "count": 2}, {"word": "a", "count": 1}], "changed_most": [{"word": "the", "old": 3, "new": 2}]}
+```
+
+```bash
+uv run wordtally-compare --format csv old.txt new.txt
+```
+
+`csv` prints every word that is in either text, in alphabetical order, where `change` is the new count less the old one. `--show` makes no difference to it.
+
+```text
+word,old,new,change
+a,0,1,1
+cat,2,0,-2
+dog,0,2,2
+on,1,1,0
+ran,1,1,0
+sat,1,1,0
+sofa,1,1,0
+the,3,2,-1
+```
+
+With `--rate`, the JSON lists and the three CSV columns hold rates to one decimal place. `change` is the difference of the exact rates, rounded where it is shown.
+
 ## Develop
 
 ```bash
