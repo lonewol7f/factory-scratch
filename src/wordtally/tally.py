@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 
 WORD = re.compile(r"[a-z0-9']+")
 
@@ -14,6 +15,11 @@ def words(text: str) -> list[str]:
 def tally(text: str, min_length: int = 1) -> Counter[str]:
     """How many times each word of at least `min_length` characters appears in `text`."""
     return Counter(word for word in words(text) if len(word) >= min_length)
+
+
+def add_up(tallies: Iterable[Counter[str]]) -> Counter[str]:
+    """The tallies added together, so a word in several of them is one distinct word."""
+    return sum(tallies, Counter())
 
 
 def most_common(counts: Counter[str], n: int) -> list[tuple[str, int]]:
