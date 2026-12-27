@@ -4,7 +4,9 @@
 checks:                       # factory runs every one in the ticket's worktree; all must pass
   lint: uv run ruff check . && uv run ruff format --check .
   types: uv run mypy
-  tests: uv run pytest -q
+  tests:                      # keep this name for the one that runs every test: a ticket is refused it, the PR has its time
+    run: uv run pytest -q --junitxml=.factory/junit.xml
+    report: .factory/junit.xml  # git ignores .factory/; from it the slow tests are named, and it may be left out
   sast: uvx bandit@1.9.4 -q -r src
   secrets:                    # a leaked secret stops the whole run; this check sees only what a ticket commits
     run: >-
@@ -27,17 +29,23 @@ protected:                    # no agent may edit these
 checks_take_turns: false      # true when the checks of two tickets can't share this machine: one database, one port
 generated: []                 # generated files and data that don't count towards a ticket's size; lock files never do
 protection: github            # github: a ruleset guards the default branch | local: a pre-push hook in this clone
+edge_gaps: report             # a gap in a case the spec doesn't name: report lists it in the PR, build builds it
 limits:
-  tickets_per_spec: 20        # a ceiling for a rare large spec, not a number to aim for
+  tickets_per_spec: 20       # a ceiling for a rare large spec, not a number to aim for
   parallel_tickets: 5         # independent tickets built side by side; 1 builds one at a time
   max_active_agents: 10       # agents at work at once, each ticket's reviewers (two, three if ui) counted
   review_rounds: 2            # fix turns per ticket for what reviewers found
   fix_rounds: 2               # and for the gate, checks and test evidence together; as many again for the merge
   verify_rounds: 2            # times that gaps in the finished spec become tickets; then the PR says what is missing
+  light_plan_tickets: 1       # a plan of at most this many is held to the whole spec by its reviews alone; 0: never
   security_rounds: 2
   retries: 1
   command_timeout_minutes: 20
-  diff_lines_per_ticket: 400  # the target for a ticket's code, tests not counted; over it, the PR names the ticket
-  diff_lines_hard_limit: 2000 # code and tests together; the gate refuses more
+  diff_lines_per_ticket: 200  # the target for a ticket's code, tests not counted; over it, the PR names the ticket
+  code_lines_per_ticket_ceiling: 400  # a ticket past it was agreed to stay whole, or is split
+  diff_lines_hard_limit: 800  # code and tests together; a ticket past it is split
+  code_lines_per_spec: 1500   # code of all tickets together; a bigger spec stops with a split into smaller ones; 0: none
   wall_clock_hours: 12        # hours of work, time stopped not counted; then no new ticket starts, and the PR says so
+  slow_test_seconds: 10       # a test that takes longer is named to its implementer and in the PR, never refused
+  free_space_gb: 10           # with less free on the disk, factory start and factory worktree refuse; 0: never
 lanes: [python]               # python | web | ml | swift
