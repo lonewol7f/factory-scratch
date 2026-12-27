@@ -6,7 +6,7 @@ from pathlib import Path
 
 from wordtally.cli import _positive_int
 from wordtally.compare import Comparison, Lists, compare
-from wordtally.reading import ReadError, read_text
+from wordtally.reading import ReadError, read_ignore_list, read_text
 from wordtally.tally import tally
 
 
@@ -49,10 +49,26 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="Also list at most N words only in OLD, only in NEW, and changed most.",
     )
+    parser.add_argument(
+        "--min-length",
+        type=_positive_int,
+        metavar="N",
+        default=1,
+        help="Leave out words shorter than N characters.",
+    )
+    parser.add_argument(
+        "--ignore",
+        type=Path,
+        metavar="FILE",
+        help="Leave out the words listed in FILE, one per line.",
+    )
     args = parser.parse_args(argv)
     try:
-        old = tally(read_text(args.old))
-        new = tally(read_text(args.new))
+        ignored = read_ignore_list(args.ignore) if args.ignore else frozenset()
+        old = tally(read_text(args.old), args.min_length)
+        new = tally(read_text(args.new), args.min_length)
+        for word in ignored:
+            del old[word], new[word]
     except ReadError as err:
         print(f"wordtally-compare: {err}", file=sys.stderr)
         return 1

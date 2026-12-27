@@ -75,6 +75,21 @@ changed most:
 
 `only in old` and `only in new` list words as `<count> <word>`, most common first. `changed most` lists the shared words whose count differs, as `<word> <old count> -> <new count>`, the largest difference first whichever way it went. Ties are alphabetical, and a list with nothing in it says `(none)`.
 
+Add `--min-length N` to leave out words shorter than N characters, as with `wordtally`, or `--ignore FILE` to leave out every word listed in FILE. The words are left out of both texts and of everything the command reports, the figures and the lists. The two options can be given together, and N must be at least 1.
+
+```bash
+uv run wordtally-compare --min-length 4 old.txt new.txt
+uv run wordtally-compare --ignore common.txt old.txt new.txt
+```
+
+FILE is UTF-8 text with one word per line, matched whatever its case. Blank lines and lines that start with `#` list nothing:
+
+```text
+# words too common to matter
+the
+a
+```
+
 ## Develop
 
 ```bash
